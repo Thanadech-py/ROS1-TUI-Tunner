@@ -87,9 +87,16 @@ def format_yaml_scalar(value: Any, value_type: str) -> str:
     if value_type == "int":
         return str(int(value))
     if value_type == "float":
-        text = "{:.10g}".format(float(value))
-        if "." not in text and "e" not in text.lower():
-            text += ".0"
+        val = float(value)
+        if val == 0.0:
+            return "0.0"
+        text = "{:.10g}".format(val)
+        if "." not in text:
+            if "e" in text.lower():
+                mantissa, exp = text.lower().split("e", 1)
+                text = "{}.0e{}".format(mantissa, exp)
+            else:
+                text += ".0"
         return text
     if value_type == "str":
         return json.dumps(str(value))
@@ -198,6 +205,14 @@ def save_yaml_preserving_comments(path: str, entries: List[ParamEntry]) -> None:
             continue
 
         entry = updates[key_path]
+        try:
+            disk_val = yaml.safe_load(val_part)
+        except yaml.YAMLError:
+            disk_val = object()
+        if type(disk_val) is type(entry.value) and disk_val == entry.value:
+            out_lines.append(raw_line)
+            continue
+
         formatted_val = format_yaml_scalar(entry.value, entry.value_type)
         ws = leading_ws if leading_ws else " "
         new_line = (" " * indent) + raw_key + ":" + ws + formatted_val + trailing + ending

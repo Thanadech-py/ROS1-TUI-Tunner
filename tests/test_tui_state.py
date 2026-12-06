@@ -79,3 +79,20 @@ def test_revert_and_save_workflow(tmp_path):
     state.save_to_file()
     assert state.has_unsaved_changes() is False
     assert "0.07" in cfg.read_text(encoding="utf-8")
+
+
+def test_adjust_float_preserves_finer_existing_precision():
+    backend = StubBackend()
+    entries = [
+        ParamEntry(("classifier", "max_line_rmse"), "classifier/max_line_rmse", "max_line_rmse", "classifier", 0.025, 0.025, "float"),
+    ]
+    state = TunerState("/earthblock_detection", "/tmp/a.yaml", entries, backend)
+    state.selected_index = 1
+    state.set_step_index(1)  # 0.01
+
+    assert state.adjust_current(+1) is True
+    assert state.entries[0].value == 0.035
+
+    state.set_step_index(2)  # 0.1
+    assert state.adjust_current(+1) is True
+    assert state.entries[0].value == 0.135

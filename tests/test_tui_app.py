@@ -48,3 +48,19 @@ def test_parse_cli_args_accepts_flags():
     ns = parse_cli_args(["--node", "/skyblock_detection", "--config", "/tmp/sky.yaml"])
     assert ns.node == "/skyblock_detection"
     assert ns.config == "/tmp/sky.yaml"
+
+
+def test_format_display_row_renders_zero_and_small_floats_cleanly():
+    zero_entry = ParamEntry(("pose", "yaw_offset_rad"), "pose/yaw_offset_rad", "yaw_offset_rad", "pose", 0.0, 0.0, "float")
+    neg_zero_entry = ParamEntry(("pose", "yaw_offset_rad"), "pose/yaw_offset_rad", "yaw_offset_rad", "pose", -0.0, -0.0, "float")
+    small_entry = ParamEntry(("pose", "tiny"), "pose/tiny", "tiny", "pose", 1e-5, 1e-5, "float")
+
+    zero_line = format_display_row(DisplayRow("param", "pose", zero_entry), collapsed=False, width=80)
+    neg_zero_line = format_display_row(DisplayRow("param", "pose", neg_zero_entry), collapsed=False, width=80)
+    small_line = format_display_row(DisplayRow("param", "pose", small_entry), collapsed=False, width=80)
+
+    assert " 0.0 " in zero_line
+    assert " .0 " not in zero_line
+    assert " 0.0 " in neg_zero_line
+    assert "-.0" not in neg_zero_line
+    assert "1.0e-05" in small_line or "0.00001" in small_line

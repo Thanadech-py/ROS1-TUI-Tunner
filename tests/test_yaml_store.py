@@ -70,3 +70,35 @@ def test_save_yaml_preserves_comments_order_and_ignores_extra_params(tmp_path):
     assert parsed["classifier"]["note"] == "keep # hash"
     assert "scan_topic" not in parsed
     assert "config_file" not in parsed
+
+
+def test_format_yaml_scalar_scientific_float_roundtrips_as_float():
+    from yaml_param_tuner.yaml_store import format_yaml_scalar
+
+    rendered = format_yaml_scalar(1e-5, "float")
+    parsed = yaml.safe_load("x: {}".format(rendered))
+    assert isinstance(parsed["x"], float)
+    assert parsed["x"] == 1e-5
+
+
+def test_save_yaml_leaves_unmodified_float_formatting_untouched(tmp_path):
+    cfg = tmp_path / "keep_format.yaml"
+    cfg.write_text(
+        "preprocess:\n"
+        "  max_range: 3.00\n"
+        "  area_min_y: 0.00\n"
+        "clustering:\n"
+        "  eps: 0.06\n",
+        encoding="utf-8",
+    )
+    entries = load_yaml_entries(str(cfg))
+    for entry in entries:
+        if entry.dotted_key == "clustering/eps":
+            entry.value = 0.08
+
+    save_yaml_preserving_comments(str(cfg), entries)
+    saved_text = cfg.read_text(encoding="utf-8")
+
+    assert "  max_range: 3.00\n" in saved_text
+    assert "  area_min_y: 0.00\n" in saved_text
+    assert "  eps: 0.08\n" in saved_text

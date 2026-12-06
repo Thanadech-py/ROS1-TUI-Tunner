@@ -1,13 +1,13 @@
 """Pure state machine for universal YAML parameter tuning (UI-toolkit agnostic)."""
 
 from dataclasses import dataclass
+from decimal import Decimal
 import math
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from yaml_param_tuner.yaml_store import ParamEntry, save_yaml_preserving_comments
 
 STEP_SIZES: Tuple[float, ...] = (0.001, 0.01, 0.1, 1.0)
-_STEP_DECIMALS: Dict[float, int] = {0.001: 3, 0.01: 2, 0.1: 1, 1.0: 0}
 
 
 @dataclass
@@ -103,8 +103,8 @@ class TunerState:
         step_dir = 1 if direction >= 0 else -1
         if entry.value_type == "float":
             step = self.current_step()
-            decimals = _STEP_DECIMALS.get(step, 4)
-            entry.value = round(float(entry.value) + step_dir * step, decimals)
+            new_val = float(Decimal(str(float(entry.value))) + Decimal(str(step_dir * step)))
+            entry.value = 0.0 if new_val == 0.0 else new_val
             return self._push_updates({entry.dotted_key: entry.value})
 
         if entry.value_type == "int":

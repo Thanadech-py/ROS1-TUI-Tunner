@@ -7,7 +7,7 @@ from typing import Any, List, Optional, Sequence
 
 from yaml_param_tuner.ros_backend import NodeTarget, ParamBackend
 from yaml_param_tuner.tuner_state import DisplayRow, STEP_SIZES, TunerState
-from yaml_param_tuner.yaml_store import load_yaml_entries
+from yaml_param_tuner.yaml_store import format_yaml_scalar, load_yaml_entries
 
 
 def parse_cli_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
@@ -56,9 +56,7 @@ def format_display_row(row: DisplayRow, collapsed: bool, width: int) -> str:
     if entry.value_type == "bool":
         val_text = "true" if entry.value else "false"
     elif entry.value_type == "float":
-        val_text = "{:.4f}".format(float(entry.value)).rstrip("0").rstrip(".")
-        if "." not in val_text:
-            val_text += ".0"
+        val_text = format_yaml_scalar(entry.value, "float")
     else:
         val_text = str(entry.value)
 
