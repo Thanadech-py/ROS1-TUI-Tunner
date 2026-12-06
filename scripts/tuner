@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+"""ROS1 CLI entrypoint for yaml_param_tuner."""
+
+import curses
+import os
+import sys
+
+import rospy
+
+from yaml_param_tuner.ros_backend import RospyBackend
+from yaml_param_tuner.tui_app import build_state_from_config, parse_cli_args, run_tui
+
+
+def main() -> int:
+    clean_argv = rospy.myargv(argv=sys.argv)[1:]
+    args = parse_cli_args(clean_argv)
+
+    rospy.init_node("yaml_param_tuner", anonymous=True)
+    node_ns = args.node or rospy.get_param("~node", None)
+    config_path = args.config or rospy.get_param("~config", None)
+
+    backend = RospyBackend()
+    initial_state = None
+
+    if node_ns and not config_path:
+        for target in backend.discover_tunable_nodes():
+            if target.namespace == node_ns or target.namespace == "/" + str(node_ns).lstrip("/"):
+                config_path = target.config_file
+                node_ns = target.namespace
+                break
+
+    if node_ns and config_path:
+        expanded = os.path.expanduser(str(config_path))
+        if not os.path.isfile(expanded):
+            sys.stderr.write("Config file not found: {}\n".format(expanded))
+            return 1
+        initial_state = build_state_from_config(str(node_ns), expanded, backend)
+    elif not node_ns and not config_path:
+        targets = backend.discover_tunable_nodes()
+        if len(targets) == 1 and targets[0].config_file and os.path.isfile(targets[0].config_file):
+            initial_state = build_state_from_config(
+                targets[0].namespace, targets[0].config_file, backend
+            )
+
+    curses.wrapper(run_tui, initial_state, backend)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
