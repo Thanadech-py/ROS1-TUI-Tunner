@@ -1,0 +1,16 @@
+<?xml version="1.0"?>
+<package format="2">
+  <name>yaml_param_tuner</name>
+  <version>0.1.0</version>
+  <description>Universal ROS1 Terminal UI parameter tuner backed by YAML config files and ~reload_params services.</description>
+
+  <maintainer email="thxncdzch@todo.todo">thxncdzch</maintainer>
+  <license>MIT</license>
+
+  <buildtool_depend>catkin</buildtool_depend>
+  <exec_depend>python3-yaml</exec_depend>
+  <exec_depend>rospkg</exec_depend>
+  <exec_depend>rospy</exec_depend>
+  <exec_depend>rosservice</exec_depend>
+  <exec_depend>std_srvs</exec_depend>
+</package>
