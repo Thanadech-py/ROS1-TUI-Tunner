@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
 <package format="2">
-  <name>yaml_param_tuner</name>
+  <name>ros1_tui_tunner</name>
   <version>0.1.0</version>
   <description>Universal ROS1 Terminal UI parameter tuner backed by YAML config files and ~reload_params services.</description>
 

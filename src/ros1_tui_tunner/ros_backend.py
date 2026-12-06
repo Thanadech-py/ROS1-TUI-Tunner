@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
-from yaml_param_tuner.yaml_store import ParamEntry
+from ros1_tui_tunner.yaml_store import ParamEntry
 
 _MISSING = object()
 _RELOAD_SUFFIX = "/reload_params"

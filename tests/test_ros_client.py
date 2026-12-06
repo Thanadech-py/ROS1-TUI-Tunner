@@ -1,5 +1,5 @@
-from yaml_param_tuner.ros_backend import NodeTarget, RospyBackend
-from yaml_param_tuner.yaml_store import ParamEntry
+from ros1_tui_tunner.ros_backend import NodeTarget, RospyBackend
+from ros1_tui_tunner.yaml_store import ParamEntry
 
 
 class FakeTransport:

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.0.2)
-project(yaml_param_tuner)
+project(ros1_tui_tunner)
 
 find_package(catkin REQUIRED COMPONENTS
   rospy

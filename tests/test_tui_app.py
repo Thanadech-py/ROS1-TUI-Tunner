@@ -1,12 +1,12 @@
-from yaml_param_tuner.ros_backend import NodeTarget
-from yaml_param_tuner.tui_app import (
+from ros1_tui_tunner.ros_backend import NodeTarget
+from ros1_tui_tunner.tui_app import (
     build_state_from_config,
     compute_scroll_offset,
     format_display_row,
     parse_cli_args,
 )
-from yaml_param_tuner.tuner_state import DisplayRow
-from yaml_param_tuner.yaml_store import ParamEntry
+from ros1_tui_tunner.tuner_state import DisplayRow
+from ros1_tui_tunner.yaml_store import ParamEntry
 
 
 class StubLiveBackend:

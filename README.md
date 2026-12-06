@@ -1,4 +1,4 @@
-# yaml_param_tuner
+# ROS1-TUI-Tunner (`ros1_tui_tunner`)
 
 Universal ROS1 Terminal UI (`curses`) parameter tuner backed by `.yaml` config files and `~reload_params` (`std_srvs/Trigger`) services.
 
@@ -11,7 +11,7 @@ Designed for both **offline `rosbag` + RViz tuning** and **emergency live tuning
 ```bash
 roslaunch lidar2d_detection detection.launch enable_skyblock:=false enable_mustika_pole:=false
 rosbag play --loop your_raw_scan.bag
-rosrun yaml_param_tuner tuner
+rosrun ros1_tui_tunner tuner
 ```
 
 ### 2. Live / Emergency Tuning over LAN + SSH
@@ -19,13 +19,13 @@ rosrun yaml_param_tuner tuner
 SSH into the robot and run:
 
 ```bash
-rosrun yaml_param_tuner tuner
+rosrun ros1_tui_tunner tuner
 ```
 
 Or target a specific node/config directly:
 
 ```bash
-rosrun yaml_param_tuner tuner --node /earthblock_detection --config $(rospack find lidar2d_detection)/config/earthblock_detection.yaml
+rosrun ros1_tui_tunner tuner --node /earthblock_detection --config $(rospack find lidar2d_detection)/config/earthblock_detection.yaml
 ```
 
 ### Controls
@@ -42,7 +42,7 @@ rosrun yaml_param_tuner tuner --node /earthblock_detection --config $(rospack fi
 
 ## Universal Node Contract (How Future Nodes Opt In)
 
-Any ROS1 node can use `yaml_param_tuner` by following two conventions:
+Any ROS1 node can use `ros1_tui_tunner` (`ROS1-TUI-Tunner`) by following two conventions:
 
 1. Advertise a private service `~reload_params` of type `std_srvs/Trigger` that re-reads parameters from the node's private `ros::NodeHandle("~")` (or `rospy` private namespace).
 2. *(Optional, enables zero-flag discovery)* Set `~config_file` in your `.launch` file to the absolute path of the node's `.yaml` config file:

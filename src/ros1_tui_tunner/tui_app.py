@@ -5,9 +5,9 @@ import curses
 import os
 from typing import Any, List, Optional, Sequence
 
-from yaml_param_tuner.ros_backend import NodeTarget, ParamBackend
-from yaml_param_tuner.tuner_state import DisplayRow, STEP_SIZES, TunerState
-from yaml_param_tuner.yaml_store import format_yaml_scalar, load_yaml_entries
+from ros1_tui_tunner.ros_backend import NodeTarget, ParamBackend
+from ros1_tui_tunner.tuner_state import DisplayRow, STEP_SIZES, TunerState
+from ros1_tui_tunner.yaml_store import format_yaml_scalar, load_yaml_entries
 
 
 def parse_cli_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:

@@ -1,5 +1,5 @@
-from yaml_param_tuner.tuner_state import TunerState
-from yaml_param_tuner.yaml_store import ParamEntry
+from ros1_tui_tunner.tuner_state import TunerState
+from ros1_tui_tunner.yaml_store import ParamEntry
 
 
 class StubBackend:

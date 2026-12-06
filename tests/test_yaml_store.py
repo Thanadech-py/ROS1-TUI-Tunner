@@ -1,5 +1,5 @@
 import yaml
-from yaml_param_tuner.yaml_store import (
+from ros1_tui_tunner.yaml_store import (
     infer_value_type,
     load_yaml_entries,
     save_yaml_preserving_comments,
@@ -73,7 +73,7 @@ def test_save_yaml_preserves_comments_order_and_ignores_extra_params(tmp_path):
 
 
 def test_format_yaml_scalar_scientific_float_roundtrips_as_float():
-    from yaml_param_tuner.yaml_store import format_yaml_scalar
+    from ros1_tui_tunner.yaml_store import format_yaml_scalar
 
     rendered = format_yaml_scalar(1e-5, "float")
     parsed = yaml.safe_load("x: {}".format(rendered))

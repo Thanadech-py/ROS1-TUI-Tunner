@@ -5,7 +5,7 @@ from decimal import Decimal
 import math
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from yaml_param_tuner.yaml_store import ParamEntry, save_yaml_preserving_comments
+from ros1_tui_tunner.yaml_store import ParamEntry, save_yaml_preserving_comments
 
 STEP_SIZES: Tuple[float, ...] = (0.001, 0.01, 0.1, 1.0)
 

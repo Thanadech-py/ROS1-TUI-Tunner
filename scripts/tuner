@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ROS1 CLI entrypoint for yaml_param_tuner."""
+"""ROS1 CLI entrypoint for ros1_tui_tunner (ROS1-TUI-Tunner)."""
 
 import curses
 import os
@@ -7,15 +7,15 @@ import sys
 
 import rospy
 
-from yaml_param_tuner.ros_backend import RospyBackend
-from yaml_param_tuner.tui_app import build_state_from_config, parse_cli_args, run_tui
+from ros1_tui_tunner.ros_backend import RospyBackend
+from ros1_tui_tunner.tui_app import build_state_from_config, parse_cli_args, run_tui
 
 
 def main() -> int:
     clean_argv = rospy.myargv(argv=sys.argv)[1:]
     args = parse_cli_args(clean_argv)
 
-    rospy.init_node("yaml_param_tuner", anonymous=True)
+    rospy.init_node("ros1_tui_tunner", anonymous=True)
     node_ns = args.node or rospy.get_param("~node", None)
     config_path = args.config or rospy.get_param("~config", None)
 
