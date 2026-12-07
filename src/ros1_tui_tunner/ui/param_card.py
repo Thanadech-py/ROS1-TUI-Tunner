@@ -1,5 +1,6 @@
 """Reusable parameter editor card widget for scalar ROS1 parameters."""
 
+from decimal import Decimal, InvalidOperation
 import math
 from typing import Any, Optional
 
@@ -163,15 +164,19 @@ class ParamCard(QFrame):
         row.addWidget(self.max_edit)
 
         if self.entry.value_type == "float":
+            decimals = max(
+                self._needed_decimals(self.entry.value),
+                self._needed_decimals(self.entry.original_value),
+            )
             spin = QDoubleSpinBox()
-            spin.setDecimals(4)
+            spin.setDecimals(decimals)
             spin.setRange(-1e9, 1e9)
+            self.spinbox = spin
             spin.setSingleStep(self._compute_float_step())
             spin.setMinimumWidth(104)
             spin.setMinimumHeight(28)
             spin.setValue(float(self.entry.value))
             spin.valueChanged.connect(self._on_spinbox_changed)
-            self.spinbox = spin
         else:
             spin_int = QSpinBox()
             spin_int.setRange(-2000000000, 2000000000)
@@ -208,11 +213,37 @@ class ParamCard(QFrame):
         self.str_edit.editingFinished.connect(self._on_str_editing_finished)
         root_layout.addWidget(self.str_edit)
 
+    def _needed_decimals(self, value: Any) -> int:
+        try:
+            val = float(value)
+        except (TypeError, ValueError):
+            return 4
+        if not math.isfinite(val):
+            return 4
+        try:
+            dec = Decimal(str(val)).normalize()
+        except InvalidOperation:
+            return 4
+        exp = dec.as_tuple().exponent
+        if isinstance(exp, int) and exp < 0:
+            return max(4, min(8, -exp))
+        return 4
+
+    def _ensure_spinbox_decimals(self, value: Any) -> None:
+        if not isinstance(self.spinbox, QDoubleSpinBox):
+            return
+        needed = self._needed_decimals(value)
+        if needed > self.spinbox.decimals():
+            self.spinbox.setDecimals(needed)
+            self.spinbox.setSingleStep(self._compute_float_step())
+
     def _compute_float_step(self) -> float:
         span = self._max_val - self._min_val
+        decimals = self.spinbox.decimals() if isinstance(self.spinbox, QDoubleSpinBox) else 4
+        min_step = 10.0 ** (-decimals)
         if span <= 0.0 or not math.isfinite(span):
-            return 0.01
-        return max(1e-4, round(span / 100.0, 4))
+            return max(min_step, 0.01)
+        return max(min_step, round(span / 100.0, decimals))
 
     def _format_bound(self, value: float) -> str:
         if value == 0.0:
@@ -234,7 +265,8 @@ class ParamCard(QFrame):
         raw = self._min_val + ratio * (self._max_val - self._min_val)
         if self.entry.value_type == "int":
             return int(round(raw))
-        val = round(raw, 4)
+        decimals = self.spinbox.decimals() if isinstance(self.spinbox, QDoubleSpinBox) else 4
+        val = round(raw, decimals)
         return 0.0 if val == 0.0 else val
 
     def _expand_bounds_for_value(self, val: float) -> None:
@@ -384,12 +416,10 @@ class ParamCard(QFrame):
                 if val == 0.0:
                     val = 0.0
                 self._expand_bounds_for_value(val)
+                self._ensure_spinbox_decimals(val)
                 self.spinbox.setValue(val)
-                synced_val = float(self.spinbox.value())
-                if synced_val == 0.0:
-                    synced_val = 0.0
-                self.entry.value = synced_val
-                self.slider.setValue(self._value_to_slider(synced_val))
+                self.entry.value = val
+                self.slider.setValue(self._value_to_slider(val))
             elif self.entry.value_type == "int" and self.spinbox is not None and self.slider is not None:
                 int_val = int(value)
                 self._expand_bounds_for_value(float(int_val))

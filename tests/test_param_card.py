@@ -244,6 +244,62 @@ class TestParamCard(unittest.TestCase):
         icon = make_svg_icon('<path d="M3 12a9 9 0 1 0 9-9"/>', "#F1F5F9")
         self.assertFalse(icon.isNull())
 
+    def test_param_card_preserves_high_precision_float_on_set_value_and_reset(self) -> None:
+        entry = ParamEntry(
+            key_path=("filter", "epsilon"),
+            dotted_key="filter/epsilon",
+            name="epsilon",
+            group="filter",
+            value=5e-05,
+            original_value=5e-05,
+            value_type="float",
+            min_val=0.0,
+            max_val=0.001,
+        )
+        card = ParamCard(entry)
+        self.assertIsInstance(card.spinbox, QDoubleSpinBox)
+        self.assertGreaterEqual(card.spinbox.decimals(), 5)
+        self.assertAlmostEqual(card.spinbox.value(), 5e-05, places=10)
+        self.assertTrue(card.modified_badge.isHidden())
+        self.assertFalse(card.reset_button.isEnabled())
+
+        # Drag slider -> dirty, then Reset -> restores 5e-05 without truncation and clears dirty state.
+        card.slider.setValue(500)
+        self.assertFalse(card.modified_badge.isHidden())
+        self.assertTrue(card.reset_button.isEnabled())
+
+        card.reset_button.click()
+        self.assertEqual(entry.value, 5e-05)
+        self.assertAlmostEqual(card.spinbox.value(), 5e-05, places=10)
+        self.assertTrue(card.modified_badge.isHidden())
+        self.assertFalse(card.reset_button.isEnabled())
+
+        # Finer value arriving via set_value updates spinbox decimals (up to 8) and preserves exact value.
+        card.set_value(1.234e-05)
+        self.assertGreaterEqual(card.spinbox.decimals(), 8)
+        self.assertEqual(entry.value, 1.234e-05)
+        self.assertAlmostEqual(card.spinbox.value(), 1.234e-05, places=12)
+
+        # Ultra-fine value (>8 decimals) is also preserved on set_value and reset_to_original.
+        fine_entry = ParamEntry(
+            key_path=("filter", "tiny"),
+            dotted_key="filter/tiny",
+            name="tiny",
+            group="filter",
+            value=1e-10,
+            original_value=1e-10,
+            value_type="float",
+            min_val=0.0,
+            max_val=1e-6,
+        )
+        fine_card = ParamCard(fine_entry)
+        fine_card.set_value(5e-7)
+        self.assertFalse(fine_card.modified_badge.isHidden())
+        fine_card.reset_to_original()
+        self.assertEqual(fine_entry.value, 1e-10)
+        self.assertTrue(fine_card.modified_badge.isHidden())
+        self.assertFalse(fine_card.reset_button.isEnabled())
+
 
 if __name__ == "__main__":
     unittest.main()
