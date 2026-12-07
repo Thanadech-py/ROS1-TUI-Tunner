@@ -29,6 +29,25 @@ ICON_RESET_SVG = (
     '<path d="M3 3v5h5"/>'
 )
 
+ICON_REFRESH_SVG = (
+    '<path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>'
+    '<path d="M3 3v5h5"/>'
+    '<path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/>'
+    '<path d="M16 16h5v5"/>'
+)
+
+ICON_FOLDER_SVG = (
+    '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9'
+    'A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>'
+)
+
+ICON_SAVE_SVG = (
+    '<path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5'
+    'a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/>'
+    '<path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/>'
+    '<path d="M7 3v4a1 1 0 0 0 1 1h7"/>'
+)
+
 
 def make_svg_icon(svg_body: str, color: str = TEXT_PRIMARY, size: int = 16) -> QIcon:
     """Render an inline Lucide-style SVG icon into a QIcon with QPainter fallback."""
@@ -189,6 +208,62 @@ QLabel#StatusPill[state="error"] {{
     border-radius: 9px;
     padding: 2px 8px;
     font-weight: bold;
+}}
+
+QLabel#StatusPill[state="idle"] {{
+    background-color: rgba(148, 163, 184, 0.16);
+    color: {text_secondary};
+    border: 1px solid {border_subtle};
+    border-radius: 9px;
+    padding: 2px 8px;
+    font-weight: bold;
+}}
+
+QLabel#SectionTitle {{
+    color: {text_secondary};
+    font-size: 11px;
+    font-weight: bold;
+}}
+
+QLabel#PathLabel {{
+    background-color: {bg_input};
+    color: {text_secondary};
+    border: 1px solid {border_subtle};
+    border-radius: 4px;
+    padding: 4px 8px;
+    font-family: {mono_font};
+    font-size: 11px;
+}}
+
+QLabel#StatusMessage {{
+    color: {text_secondary};
+    font-size: 12px;
+}}
+
+QLabel#EmptyState {{
+    color: {text_secondary};
+    font-size: 13px;
+    padding: 24px;
+}}
+
+QFrame#GroupSection {{
+    background-color: transparent;
+    border: none;
+}}
+
+QToolButton#GroupHeader {{
+    background-color: {bg_surface};
+    color: {text_primary};
+    border: 1px solid {border_subtle};
+    border-radius: 6px;
+    padding: 6px 10px;
+    min-height: 28px;
+    font-weight: bold;
+    text-align: left;
+}}
+
+QToolButton#GroupHeader:hover {{
+    border-color: {accent_primary};
 }}
 
 QLineEdit, QSpinBox, QDoubleSpinBox {{
