@@ -1,5 +1,7 @@
 import yaml
 from ros1_tui_tunner.yaml_store import (
+    ParamEntry,
+    default_bounds_for_entry,
     infer_value_type,
     load_yaml_entries,
     save_yaml_preserving_comments,
@@ -102,3 +104,39 @@ def test_save_yaml_leaves_unmodified_float_formatting_untouched(tmp_path):
     assert "  max_range: 3.00\n" in saved_text
     assert "  area_min_y: 0.00\n" in saved_text
     assert "  eps: 0.08\n" in saved_text
+
+
+def test_default_bounds_for_entry_handles_zero_positive_and_negative():
+    explicit = ParamEntry(
+        ("ctrl", "gain"), "ctrl/gain", "gain", "ctrl", 0.5, 0.5, "float",
+        min_val=-2.0, max_val=4.0, description="Proportional gain",
+    )
+    assert explicit.description == "Proportional gain"
+    assert default_bounds_for_entry(explicit) == (-2.0, 4.0)
+
+    inverted = ParamEntry(
+        ("ctrl", "bad"), "ctrl/bad", "bad", "ctrl", 0.5, 0.5, "float",
+        min_val=5.0, max_val=1.0,
+    )
+    assert default_bounds_for_entry(inverted) == (0.0, 1.5)
+
+    int_zero = ParamEntry(("n", "z"), "n/z", "z", "n", 0, 0, "int")
+    int_small_pos = ParamEntry(("n", "sp"), "n/sp", "sp", "n", 2, 2, "int")
+    int_large_pos = ParamEntry(("n", "lp"), "n/lp", "lp", "n", 10, 10, "int")
+    int_neg = ParamEntry(("n", "neg"), "n/neg", "neg", "n", -5, -5, "int")
+
+    assert int_zero.min_val is None and int_zero.max_val is None and int_zero.description == ""
+    assert default_bounds_for_entry(int_zero) == (-10.0, 10.0)
+    assert default_bounds_for_entry(int_small_pos) == (0.0, 10.0)
+    assert default_bounds_for_entry(int_large_pos) == (0.0, 30.0)
+    assert default_bounds_for_entry(int_neg) == (-15.0, 15.0)
+
+    float_zero = ParamEntry(("f", "z"), "f/z", "z", "f", 0.0, 0.0, "float")
+    float_small_pos = ParamEntry(("f", "sp"), "f/sp", "sp", "f", 0.06, 0.06, "float")
+    float_large_pos = ParamEntry(("f", "lp"), "f/lp", "lp", "f", 2.5, 2.5, "float")
+    float_neg = ParamEntry(("f", "neg"), "f/neg", "neg", "f", -0.5, -0.5, "float")
+
+    assert default_bounds_for_entry(float_zero) == (-1.0, 1.0)
+    assert default_bounds_for_entry(float_small_pos) == (0.0, 1.0)
+    assert default_bounds_for_entry(float_large_pos) == (0.0, 7.5)
+    assert default_bounds_for_entry(float_neg) == (-1.5, 1.5)

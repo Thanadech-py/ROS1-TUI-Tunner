@@ -1,4 +1,4 @@
-"""Universal ROS1 discovery, parameter push, and ~reload_params trigger backend."""
+"""Universal ROS1 discovery, parameter push, and ~reload_params / dynamic_reconfigure backend."""
 
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
@@ -8,15 +8,24 @@ from ros1_tui_tunner.yaml_store import ParamEntry
 _MISSING = object()
 _RELOAD_SUFFIX = "/reload_params"
 _TRIGGER_TYPE = "std_srvs/Trigger"
+_DYNREC_SUFFIX = "/set_parameters"
+_DYNREC_TYPE = "dynamic_reconfigure/Reconfigure"
+_DYNREC_TYPE_MAP = {
+    "bool": "bool",
+    "int": "int",
+    "double": "float",
+    "str": "str",
+}
 
 
 @dataclass
 class NodeTarget:
-    """Discovered tunable ROS1 node advertising ~reload_params."""
+    """Discovered tunable ROS1 node advertising ~reload_params or dynamic_reconfigure."""
 
     namespace: str
     service_name: str
     config_file: Optional[str]
+    mode: str = "reload_params"
 
 
 def _normalize_ns(namespace: str) -> str:
@@ -71,9 +80,42 @@ class _Ros1Transport:
         resp = proxy()
         return bool(resp.success), str(resp.message)
 
+    def get_dynamic_reconfigure_state(
+        self, namespace: str
+    ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+        from dynamic_reconfigure.client import Client
+
+        client = Client(namespace, timeout=self._timeout_sec)
+        try:
+            descriptions = client.get_parameter_descriptions(timeout=self._timeout_sec) or []
+            config = client.get_configuration(timeout=self._timeout_sec) or {}
+        finally:
+            client.close()
+        return list(descriptions), dict(config)
+
+    def update_dynamic_reconfigure(
+        self, namespace: str, updates: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        from dynamic_reconfigure.client import Client
+
+        client = Client(namespace, timeout=self._timeout_sec)
+        try:
+            if client.get_parameter_descriptions(timeout=self._timeout_sec) is None:
+                raise RuntimeError(
+                    "Timed out waiting for dynamic_reconfigure descriptions on {}".format(namespace)
+                )
+            if client.get_group_descriptions(timeout=self._timeout_sec) is None:
+                raise RuntimeError(
+                    "Timed out waiting for dynamic_reconfigure groups on {}".format(namespace)
+                )
+            result = client.update_configuration(dict(updates))
+            return dict(result or {})
+        finally:
+            client.close()
+
 
 class ParamBackend:
-    """Interface for parameter discovery, live sync, and ~reload_params triggering."""
+    """Interface for parameter discovery, live sync, and ~reload_params / dynamic_reconfigure."""
 
     def discover_tunable_nodes(self) -> List[NodeTarget]:
         raise NotImplementedError
@@ -81,43 +123,72 @@ class ParamBackend:
     def fetch_live_values(self, namespace: str, entries: List[ParamEntry]) -> Dict[str, Any]:
         raise NotImplementedError
 
-    def set_and_reload(self, namespace: str, updates: Dict[str, Any]) -> Tuple[bool, str]:
+    def load_dynamic_reconfigure_entries(self, namespace: str) -> List[ParamEntry]:
+        raise NotImplementedError
+
+    def set_and_reload(
+        self, namespace: str, updates: Dict[str, Any], mode: str = "reload_params"
+    ) -> Tuple[bool, str]:
         raise NotImplementedError
 
 
 class RospyBackend(ParamBackend):
-    """ROS1 backend communicating via Parameter Server and std_srvs/Trigger."""
+    """ROS1 backend communicating via Parameter Server, Trigger, and dynamic_reconfigure."""
 
     def __init__(self, transport: Optional[Any] = None):
         self._transport = transport if transport is not None else _Ros1Transport()
 
+    def _read_config_file(self, namespace: str) -> Optional[str]:
+        try:
+            cfg = self._transport.get_param(_join_ns(namespace, "config_file"), None)
+        except Exception:
+            return None
+        return str(cfg) if isinstance(cfg, str) and cfg.strip() else None
+
     def discover_tunable_nodes(self) -> List[NodeTarget]:
-        targets: List[NodeTarget] = []
         try:
             services = self._transport.get_service_list()
         except Exception:
-            return targets
+            return []
 
+        by_ns: Dict[str, Dict[str, NodeTarget]] = {}
         for srv in sorted(services):
-            if not srv.endswith(_RELOAD_SUFFIX):
+            if srv.endswith(_RELOAD_SUFFIX):
+                suffix, expected_type, mode = _RELOAD_SUFFIX, _TRIGGER_TYPE, "reload_params"
+            elif srv.endswith(_DYNREC_SUFFIX):
+                suffix, expected_type, mode = _DYNREC_SUFFIX, _DYNREC_TYPE, "dynamic_reconfigure"
+            else:
                 continue
+
             try:
                 srv_type = self._transport.get_service_type(srv)
             except Exception:
                 continue
-            if srv_type != _TRIGGER_TYPE:
+            if srv_type != expected_type:
                 continue
 
-            ns = srv[: -len(_RELOAD_SUFFIX)] or "/"
-            ns = _normalize_ns(ns)
-            try:
-                cfg = self._transport.get_param(_join_ns(ns, "config_file"), None)
-            except Exception:
-                cfg = None
-            cfg_str = str(cfg) if isinstance(cfg, str) and cfg.strip() else None
-            targets.append(NodeTarget(namespace=ns, service_name=srv, config_file=cfg_str))
+            ns = _normalize_ns(srv[: -len(suffix)] or "/")
+            cfg_str = self._read_config_file(ns)
+            target = NodeTarget(
+                namespace=ns,
+                service_name=srv,
+                config_file=cfg_str,
+                mode=mode,
+            )
+            by_ns.setdefault(ns, {})[mode] = target
 
-        targets.sort(key=lambda t: t.namespace)
+        targets: List[NodeTarget] = []
+        for ns in sorted(by_ns):
+            modes = by_ns[ns]
+            if "reload_params" in modes and "dynamic_reconfigure" in modes:
+                if modes["reload_params"].config_file is not None:
+                    targets.append(modes["reload_params"])
+                else:
+                    targets.append(modes["dynamic_reconfigure"])
+            elif "reload_params" in modes:
+                targets.append(modes["reload_params"])
+            else:
+                targets.append(modes["dynamic_reconfigure"])
         return targets
 
     def fetch_live_values(self, namespace: str, entries: List[ParamEntry]) -> Dict[str, Any]:
@@ -133,12 +204,58 @@ class RospyBackend(ParamBackend):
                 live[entry.dotted_key] = val
         return live
 
-    def set_and_reload(self, namespace: str, updates: Dict[str, Any]) -> Tuple[bool, str]:
+    def load_dynamic_reconfigure_entries(self, namespace: str) -> List[ParamEntry]:
+        ns = _normalize_ns(namespace)
+        descriptions, config = self._transport.get_dynamic_reconfigure_state(ns)
+        entries: List[ParamEntry] = []
+        for desc in descriptions:
+            name = str(desc.get("name", ""))
+            if not name:
+                continue
+            raw_type = str(desc.get("type", ""))
+            value_type = _DYNREC_TYPE_MAP.get(raw_type, "other")
+            value = config.get(name, desc.get("default"))
+
+            min_val: Optional[float] = None
+            max_val: Optional[float] = None
+            if value_type in ("int", "float"):
+                raw_min = desc.get("min")
+                raw_max = desc.get("max")
+                if raw_min is not None:
+                    min_val = float(raw_min)
+                if raw_max is not None:
+                    max_val = float(raw_max)
+
+            entries.append(
+                ParamEntry(
+                    key_path=(name,),
+                    dotted_key=name,
+                    name=name,
+                    group="(root)",
+                    value=value,
+                    original_value=value,
+                    value_type=value_type,
+                    readonly=(value_type == "other"),
+                    min_val=min_val,
+                    max_val=max_val,
+                    description=str(desc.get("description", "") or ""),
+                )
+            )
+        return entries
+
+    def set_and_reload(
+        self, namespace: str, updates: Dict[str, Any], mode: str = "reload_params"
+    ) -> Tuple[bool, str]:
         ns = _normalize_ns(namespace)
         try:
-            for dotted_key, value in updates.items():
-                self._transport.set_param(_join_ns(ns, dotted_key), value)
-            ok, message = self._transport.call_trigger(_join_ns(ns, "reload_params"))
-            return bool(ok), str(message)
+            if mode == "dynamic_reconfigure":
+                self._transport.update_dynamic_reconfigure(ns, updates)
+                return True, "Updated {} dynamic_reconfigure parameter(s)".format(len(updates))
+            if mode == "reload_params":
+                for dotted_key, value in updates.items():
+                    self._transport.set_param(_join_ns(ns, dotted_key), value)
+                ok, message = self._transport.call_trigger(_join_ns(ns, "reload_params"))
+                return bool(ok), str(message)
+            return False, "Unsupported backend mode: {}".format(mode)
         except Exception as exc:
             return False, str(exc)

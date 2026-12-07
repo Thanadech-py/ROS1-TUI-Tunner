@@ -21,6 +21,36 @@ class ParamEntry:
     original_value: Any
     value_type: str
     readonly: bool = False
+    min_val: Optional[float] = None
+    max_val: Optional[float] = None
+    description: str = ""
+
+
+def default_bounds_for_entry(entry: ParamEntry) -> Tuple[float, float]:
+    """Return (min_val, max_val) slider bounds from explicit metadata or value heuristics."""
+    if entry.min_val is not None and entry.max_val is not None:
+        low = float(entry.min_val)
+        high = float(entry.max_val)
+        if low < high:
+            return low, high
+
+    if entry.value_type == "int":
+        v = float(entry.value)
+        if v == 0.0:
+            return -10.0, 10.0
+        if v > 0.0:
+            return 0.0, max(10.0, v * 3.0)
+        return v * 3.0, abs(v) * 3.0
+
+    if entry.value_type == "float":
+        v = float(entry.value)
+        if v == 0.0:
+            return -1.0, 1.0
+        if v > 0.0:
+            return 0.0, max(1.0, v * 3.0)
+        return v * 3.0, abs(v) * 3.0
+
+    return 0.0, 1.0
 
 
 def infer_value_type(value: Any) -> str:
