@@ -1,33 +1,68 @@
 #!/usr/bin/env python3
-"""ROS1 CLI entrypoint for ros1_tui_tunner (ROS1-TUI-Tunner)."""
+"""ROS1 CLI entrypoint for ros1_tui_tunner (TUI + lazy PyQt5 GUI selector)."""
 
 import curses
+import importlib.machinery
+import importlib.util
 import os
+import signal
 import sys
+from typing import Optional, Sequence
 
 import rospy
 
-from ros1_tui_tunner.ros_backend import RospyBackend
-from ros1_tui_tunner.tui_app import build_state_from_config, parse_cli_args, run_tui
+from ros1_tui_tunner.ros_backend import NodeTarget, RospyBackend
+from ros1_tui_tunner.tui_app import (
+    build_state_from_config,
+    filter_tui_targets,
+    parse_cli_args,
+    resolve_ui_mode,
+    run_tui,
+)
 
 
-def main() -> int:
-    clean_argv = rospy.myargv(argv=sys.argv)[1:]
-    args = parse_cli_args(clean_argv)
+def _normalize_ns(namespace: str) -> str:
+    clean = str(namespace).strip().lstrip("/")
+    return "/" + clean if clean else "/"
 
+
+def _find_target(targets: Sequence[NodeTarget], node_ns: str) -> Optional[NodeTarget]:
+    norm_ns = _normalize_ns(node_ns)
+    for target in targets:
+        if target.namespace == node_ns or target.namespace == norm_ns:
+            return target
+    return None
+
+
+def _is_pyqt_available() -> bool:
+    try:
+        pyqt_spec = importlib.util.find_spec("PyQt5")
+        if pyqt_spec is None or not pyqt_spec.submodule_search_locations:
+            return False
+        return (
+            importlib.machinery.PathFinder.find_spec(
+                "QtWidgets", pyqt_spec.submodule_search_locations
+            )
+            is not None
+        )
+    except (ImportError, ModuleNotFoundError, ValueError):
+        return False
+
+
+def _launch_tui(args) -> int:
     rospy.init_node("ros1_tui_tunner", anonymous=True)
     node_ns = args.node or rospy.get_param("~node", None)
     config_path = args.config or rospy.get_param("~config", None)
 
     backend = RospyBackend()
     initial_state = None
+    targets = filter_tui_targets(backend.discover_tunable_nodes())
 
     if node_ns and not config_path:
-        for target in backend.discover_tunable_nodes():
-            if target.namespace == node_ns or target.namespace == "/" + str(node_ns).lstrip("/"):
-                config_path = target.config_file
-                node_ns = target.namespace
-                break
+        matched = _find_target(targets, str(node_ns))
+        if matched is not None:
+            config_path = matched.config_file
+            node_ns = matched.namespace
 
     if node_ns and config_path:
         expanded = os.path.expanduser(str(config_path))
@@ -36,7 +71,6 @@ def main() -> int:
             return 1
         initial_state = build_state_from_config(str(node_ns), expanded, backend)
     elif not node_ns and not config_path:
-        targets = backend.discover_tunable_nodes()
         if len(targets) == 1 and targets[0].config_file and os.path.isfile(targets[0].config_file):
             initial_state = build_state_from_config(
                 targets[0].namespace, targets[0].config_file, backend
@@ -44,6 +78,117 @@ def main() -> int:
 
     curses.wrapper(run_tui, initial_state, backend)
     return 0
+
+
+def _launch_gui(args) -> int:
+    from PyQt5.QtCore import QTimer
+    from PyQt5.QtWidgets import QApplication
+
+    from ros1_tui_tunner.tuner_state import TunerState
+    from ros1_tui_tunner.ui.main_window import MainWindow
+    from ros1_tui_tunner.ui.theme import DARK_THEME_QSS
+
+    rospy.init_node("ros1_tui_tunner_gui", anonymous=True, disable_signals=True)
+    node_ns = args.node or rospy.get_param("~node", None)
+    config_path = args.config or rospy.get_param("~config", None)
+
+    backend = RospyBackend()
+    initial_state = None
+    initial_mode = "reload_params"
+
+    def _build_dynrec_state(target_ns: str, cfg_path: str = "") -> TunerState:
+        entries = backend.load_dynamic_reconfigure_entries(target_ns)
+        state = TunerState(
+            node_ns=target_ns,
+            config_path=cfg_path,
+            entries=entries,
+            backend=backend,
+        )
+        state.status_message = "Loaded {} parameter(s) from {}".format(len(entries), target_ns)
+        return state
+
+    if node_ns and config_path:
+        expanded = os.path.expanduser(str(config_path))
+        if not os.path.isfile(expanded):
+            sys.stderr.write("Config file not found: {}\n".format(expanded))
+            return 1
+        norm_ns = _normalize_ns(str(node_ns))
+        matched = _find_target(backend.discover_tunable_nodes(), norm_ns)
+        if matched is not None:
+            initial_mode = matched.mode
+            norm_ns = matched.namespace
+        initial_state = build_state_from_config(norm_ns, expanded, backend)
+    elif config_path:
+        expanded = os.path.expanduser(str(config_path))
+        if not os.path.isfile(expanded):
+            sys.stderr.write("Config file not found: {}\n".format(expanded))
+            return 1
+        initial_state = build_state_from_config("/", expanded, backend)
+    elif node_ns:
+        norm_ns = _normalize_ns(str(node_ns))
+        matched = _find_target(backend.discover_tunable_nodes(), norm_ns)
+        if matched is not None:
+            initial_mode = matched.mode
+            if matched.mode == "dynamic_reconfigure" and (
+                not matched.config_file or not os.path.isfile(matched.config_file)
+            ):
+                initial_state = _build_dynrec_state(matched.namespace, matched.config_file or "")
+            elif matched.config_file and os.path.isfile(matched.config_file):
+                initial_state = build_state_from_config(
+                    matched.namespace, matched.config_file, backend
+                )
+    else:
+        targets = backend.discover_tunable_nodes()
+        if len(targets) == 1:
+            target = targets[0]
+            initial_mode = target.mode
+            try:
+                if target.mode == "dynamic_reconfigure" and (
+                    not target.config_file or not os.path.isfile(target.config_file)
+                ):
+                    initial_state = _build_dynrec_state(target.namespace, target.config_file or "")
+                elif target.config_file and os.path.isfile(target.config_file):
+                    initial_state = build_state_from_config(
+                        target.namespace, target.config_file, backend
+                    )
+            except Exception:
+                initial_state = None
+                initial_mode = "reload_params"
+
+    app = QApplication.instance() or QApplication(sys.argv[:1])
+    app.setStyleSheet(DARK_THEME_QSS)
+
+    signal.signal(signal.SIGINT, lambda *_args: app.quit())
+    sigint_timer = QTimer()
+    sigint_timer.setInterval(200)
+    sigint_timer.timeout.connect(lambda: None)
+    sigint_timer.start()
+
+    window = MainWindow(backend, initial_state=initial_state, initial_mode=initial_mode)
+    window.show()
+    return int(app.exec_())
+
+
+def main(argv: Optional[Sequence[str]] = None, forced_ui: Optional[str] = None) -> int:
+    clean_argv = rospy.myargv(argv=sys.argv)[1:] if argv is None else list(argv)
+    args = parse_cli_args(clean_argv)
+
+    requested_mode = forced_ui if forced_ui is not None else args.ui
+    has_display = bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+    is_ssh = bool(
+        os.environ.get("SSH_CLIENT")
+        or os.environ.get("SSH_TTY")
+        or os.environ.get("SSH_CONNECTION")
+    )
+    mode = resolve_ui_mode(
+        requested_mode,
+        has_display=has_display,
+        is_ssh=is_ssh,
+        pyqt_available=_is_pyqt_available(),
+    )
+    if mode == "gui":
+        return _launch_gui(args)
+    return _launch_tui(args)
 
 
 if __name__ == "__main__":

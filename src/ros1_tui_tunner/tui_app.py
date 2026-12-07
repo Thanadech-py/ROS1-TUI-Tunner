@@ -3,7 +3,8 @@
 import argparse
 import curses
 import os
-from typing import Any, List, Optional, Sequence
+import sys
+from typing import Any, Callable, List, Optional, Sequence
 
 from ros1_tui_tunner.ros_backend import NodeTarget, ParamBackend
 from ros1_tui_tunner.tuner_state import DisplayRow, STEP_SIZES, TunerState
@@ -12,10 +13,90 @@ from ros1_tui_tunner.yaml_store import format_yaml_scalar, load_yaml_entries
 
 def parse_cli_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     """Parse CLI arguments for the tuner entrypoint."""
-    parser = argparse.ArgumentParser(description="Universal ROS1 YAML parameter TUI tuner.")
+    parser = argparse.ArgumentParser(description="Universal ROS1 parameter tuner (TUI / PyQt5 GUI).")
     parser.add_argument("--node", default=None, help="Target node namespace (e.g. /earthblock_detection)")
     parser.add_argument("--config", default=None, help="Path to target YAML config file")
+    ui_group = parser.add_mutually_exclusive_group()
+    ui_group.add_argument(
+        "--ui",
+        choices=("ask", "tui", "gui"),
+        default="ask",
+        help="UI mode selector ('ask', 'tui', or 'gui'; default: ask)",
+    )
+    ui_group.add_argument(
+        "--tui",
+        action="store_const",
+        const="tui",
+        dest="ui",
+        help="Launch directly in curses terminal UI mode",
+    )
+    ui_group.add_argument(
+        "--gui",
+        action="store_const",
+        const="gui",
+        dest="ui",
+        help="Launch directly in PyQt5 desktop GUI mode",
+    )
     return parser.parse_args(argv)
+
+
+def resolve_ui_mode(
+    requested_mode: str,
+    has_display: bool,
+    is_ssh: bool,
+    pyqt_available: bool,
+    input_fn: Callable[[str], str] = input,
+) -> str:
+    """Resolve 'tui' vs 'gui' before importing PyQt5, with safe SSH/headless fallback."""
+    mode = (requested_mode or "ask").strip().lower()
+    can_gui = bool(has_display and pyqt_available)
+
+    if mode == "tui":
+        return "tui"
+
+    if mode == "gui":
+        if can_gui:
+            return "gui"
+        reason = "PyQt5 not installed" if not pyqt_available else "no DISPLAY available"
+        sys.stderr.write("GUI requested ({}) — falling back to TUI.\n".format(reason))
+        return "tui"
+
+    default_mode = "gui" if (can_gui and not is_ssh) else "tui"
+    default_num = "2" if default_mode == "gui" else "1"
+    tui_tag = " [default]" if default_mode == "tui" else ""
+    gui_tag = " [default]" if default_mode == "gui" else ""
+    if not pyqt_available:
+        gui_note = " (unavailable: PyQt5 missing)"
+    elif not has_display:
+        gui_note = " (unavailable: no DISPLAY)"
+    else:
+        gui_note = ""
+
+    print("Select UI mode:")
+    print("  [1] TUI (Terminal / SSH){}".format(tui_tag))
+    print("  [2] GUI (PyQt5 Desktop){}{}".format(gui_note, gui_tag))
+
+    try:
+        choice = input_fn("Choice [1/2] (Enter = {}): ".format(default_num)).strip().lower()
+    except EOFError:
+        return default_mode
+
+    if not choice:
+        return default_mode
+    if choice in ("1", "t", "tui"):
+        return "tui"
+    if choice in ("2", "g", "gui"):
+        if can_gui:
+            return "gui"
+        reason = "PyQt5 not installed" if not pyqt_available else "no DISPLAY available"
+        sys.stderr.write("GUI unavailable ({}) — falling back to TUI.\n".format(reason))
+        return "tui"
+    return default_mode
+
+
+def filter_tui_targets(targets: Sequence[NodeTarget]) -> List[NodeTarget]:
+    """Keep only ~reload_params targets supported by the curses YAML TUI."""
+    return [target for target in targets if getattr(target, "mode", "reload_params") == "reload_params"]
 
 
 def _coerce_live_value(raw_val: Any, value_type: str) -> Any:
@@ -131,7 +212,7 @@ def _prompt_line(stdscr: Any, prompt: str, initial: str = "") -> Optional[str]:
 
 def pick_node_dialog(stdscr: Any, backend: ParamBackend) -> Optional[NodeTarget]:
     """Interactive curses picker for nodes advertising */reload_params."""
-    nodes = backend.discover_tunable_nodes()
+    nodes = filter_tui_targets(backend.discover_tunable_nodes())
     idx = 0
     while True:
         stdscr.erase()
@@ -160,7 +241,7 @@ def pick_node_dialog(stdscr: Any, backend: ParamBackend) -> Optional[NodeTarget]
         if key in (27, ord("q"), ord("Q")):
             return None
         if key in (ord("r"), ord("R")):
-            nodes = backend.discover_tunable_nodes()
+            nodes = filter_tui_targets(backend.discover_tunable_nodes())
             idx = 0
             continue
         if key == curses.KEY_UP and nodes:

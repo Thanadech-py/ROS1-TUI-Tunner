@@ -1,0 +1,20 @@
+#!/usr/bin/env python3
+"""Direct PyQt5 GUI shortcut entrypoint for ros1_tui_tunner."""
+
+from importlib.machinery import SourceFileLoader
+import importlib.util
+import os
+import sys
+
+
+def _load_tuner_module():
+    tuner_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tuner")
+    loader = SourceFileLoader("ros1_tui_tunner_cli", tuner_path)
+    spec = importlib.util.spec_from_file_location(loader.name, tuner_path, loader=loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+if __name__ == "__main__":
+    sys.exit(_load_tuner_module().main(forced_ui="gui"))
