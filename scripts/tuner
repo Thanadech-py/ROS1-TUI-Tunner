@@ -87,22 +87,7 @@ def _resolve_gui_startup_state(
 ):
     from ros1_tui_tunner.tuner_state import TunerState
 
-    def _build_dynrec_state(target_ns: str, cfg_path: str = "") -> TunerState:
-        entries = backend.load_dynamic_reconfigure_entries(target_ns)
-        state = TunerState(
-            node_ns=target_ns,
-            config_path=cfg_path,
-            entries=entries,
-            backend=backend,
-        )
-        state.status_message = "Loaded {} parameter(s) from {}".format(len(entries), target_ns)
-        return state
-
     def _load_target_state(target: NodeTarget) -> Optional[TunerState]:
-        if target.mode == "dynamic_reconfigure" and (
-            not target.config_file or not os.path.isfile(target.config_file)
-        ):
-            return _build_dynrec_state(target.namespace, target.config_file or "")
         if target.config_file and os.path.isfile(target.config_file):
             return build_state_from_config(target.namespace, target.config_file, backend)
         return None

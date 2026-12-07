@@ -32,16 +32,12 @@ class _StubBackend(ParamBackend):
     def __init__(
         self,
         nodes: Optional[List[NodeTarget]] = None,
-        dynrec_entries: Optional[List[ParamEntry]] = None,
         reload_result: Tuple[bool, str] = (True, "ok"),
         live_values: Optional[Dict[str, Any]] = None,
-        dynrec_error: Optional[Exception] = None,
     ) -> None:
         self.nodes = list(nodes or [])
-        self.dynrec_entries = list(dynrec_entries or [])
         self.reload_result = reload_result
         self.live_values = dict(live_values or {})
-        self.dynrec_error = dynrec_error
         self.set_and_reload_calls: List[Tuple[str, Dict[str, Any], str]] = []
 
     def discover_tunable_nodes(self) -> List[NodeTarget]:
@@ -49,11 +45,6 @@ class _StubBackend(ParamBackend):
 
     def fetch_live_values(self, namespace: str, entries: List[ParamEntry]) -> Dict[str, Any]:
         return dict(self.live_values)
-
-    def load_dynamic_reconfigure_entries(self, namespace: str) -> List[ParamEntry]:
-        if self.dynrec_error is not None:
-            raise self.dynrec_error
-        return list(self.dynrec_entries)
 
     def set_and_reload(
         self, namespace: str, updates: Dict[str, Any], mode: str = "reload_params"
@@ -235,14 +226,14 @@ class TestMainWindow(unittest.TestCase):
             )
         ]
         node = NodeTarget(
-            namespace="/dyn_node",
-            service_name="/dyn_node/set_parameters",
+            namespace="/lidar_node",
+            service_name="/lidar_node/reload_params",
             config_file=None,
-            mode="dynamic_reconfigure",
+            mode="reload_params",
         )
-        backend = _StubBackend(nodes=[node], dynrec_entries=entries)
-        state = TunerState("/dyn_node", "", entries, backend)
-        window = MainWindow(backend, initial_state=state, initial_mode="dynamic_reconfigure")
+        backend = _StubBackend(nodes=[node])
+        state = TunerState("/lidar_node", "", entries, backend)
+        window = MainWindow(backend, initial_state=state, initial_mode="reload_params")
         window.show()
         QApplication.processEvents()
 
@@ -341,22 +332,15 @@ class TestMainWindow(unittest.TestCase):
             with open(yaml_path, "w", encoding="utf-8") as handle:
                 handle.write(yaml_text)
 
+            yaml_path2 = os.path.join(tmp_dir, "vision.yaml")
+            with open(yaml_path2, "w", encoding="utf-8") as handle:
+                handle.write("gain: 1.5\n")
+
             nodes = [
                 NodeTarget("/lidar_node", "/lidar_node/reload_params", yaml_path, mode="reload_params"),
-                NodeTarget("/dyn_node", "/dyn_node/set_parameters", None, mode="dynamic_reconfigure"),
+                NodeTarget("/vision_node", "/vision_node/reload_params", yaml_path2, mode="reload_params"),
             ]
-            dyn_entries = [
-                ParamEntry(
-                    key_path=("gain",),
-                    dotted_key="gain",
-                    name="gain",
-                    group="(root)",
-                    value=1.5,
-                    original_value=1.5,
-                    value_type="float",
-                )
-            ]
-            backend = _StubBackend(nodes=nodes, dynrec_entries=dyn_entries)
+            backend = _StubBackend(nodes=nodes)
             window = MainWindow(backend)
             window.show()
             QApplication.setActiveWindow(window)
@@ -364,7 +348,7 @@ class TestMainWindow(unittest.TestCase):
 
             self.assertEqual(window.nodes_list.count(), 2)
             self.assertEqual(window.nodes_list.item(0).text(), "/lidar_node [reload]")
-            self.assertEqual(window.nodes_list.item(1).text(), "/dyn_node [dynrec]")
+            self.assertEqual(window.nodes_list.item(1).text(), "/vision_node [reload]")
 
             # Clicking reload node loads its YAML entries.
             window.nodes_list.itemClicked.emit(window.nodes_list.item(0))
@@ -383,11 +367,11 @@ class TestMainWindow(unittest.TestCase):
             self.assertIn("# radius", saved_text)
             self.assertIn("0.35", saved_text)
 
-            # Clicking dynrec node loads dynamic_reconfigure entries without YAML.
+            # Clicking second reload node loads its YAML entries.
             window.nodes_list.itemClicked.emit(window.nodes_list.item(1))
             QApplication.processEvents()
             self.assertIn("gain", window.cards_by_key)
-            self.assertEqual(window._current_mode, "dynamic_reconfigure")
+            self.assertEqual(window._current_mode, "reload_params")
 
             window.close()
 
@@ -481,17 +465,18 @@ class TestMainWindow(unittest.TestCase):
 
             nodes = [
                 NodeTarget("/lidar_node", "/lidar_node/reload_params", yaml_path, mode="reload_params"),
-                NodeTarget("/broken_dyn", "/broken_dyn/set_parameters", None, mode="dynamic_reconfigure"),
+                NodeTarget("/missing_cfg_node", "/missing_cfg_node/reload_params", None, mode="reload_params"),
             ]
-            backend = _StubBackend(nodes=nodes, dynrec_error=RuntimeError("RPC timeout"))
+            backend = _StubBackend(nodes=nodes)
 
-            # When initial_state is None and load_node_target fails, selection is cleared.
+            # When initial_state is None and load_node_target fails (user cancels file dialog), selection is cleared.
             empty_win = MainWindow(backend)
             empty_win.show()
             QApplication.processEvents()
-            empty_win.nodes_list.setCurrentRow(1)
-            empty_win._on_node_item_clicked(empty_win.nodes_list.item(1))
-            QApplication.processEvents()
+            with patch.object(QFileDialog, "getOpenFileName", return_value=("", "")):
+                empty_win.nodes_list.setCurrentRow(1)
+                empty_win._on_node_item_clicked(empty_win.nodes_list.item(1))
+                QApplication.processEvents()
             self.assertEqual(empty_win.nodes_list.currentRow(), -1)
             self.assertEqual(len(empty_win.nodes_list.selectedItems()), 0)
             empty_win.close()
@@ -516,7 +501,9 @@ class TestMainWindow(unittest.TestCase):
             self.assertEqual(win._state.node_ns, "/lidar_node")
 
             # Discard unsaved changes, then load_node_target fails -> restores selection to node 0.
-            with patch.object(QMessageBox, "question", return_value=QMessageBox.Discard):
+            with patch.object(QMessageBox, "question", return_value=QMessageBox.Discard), patch.object(
+                QFileDialog, "getOpenFileName", return_value=("", "")
+            ):
                 win.nodes_list.setCurrentRow(1)
                 win._on_node_item_clicked(win.nodes_list.item(1))
                 QApplication.processEvents()
@@ -534,7 +521,7 @@ class TestMainWindow(unittest.TestCase):
             with open(yaml_path, "w", encoding="utf-8") as handle:
                 handle.write(yaml_text)
 
-            dyn_entries = [
+            initial_entries = [
                 ParamEntry(
                     key_path=("gain",),
                     dotted_key="gain",
@@ -546,16 +533,14 @@ class TestMainWindow(unittest.TestCase):
                 )
             ]
             backend = _StubBackend(
-                dynrec_entries=dyn_entries,
                 live_values={"clustering/eps": 0.65},
             )
-            dyn_state = TunerState("/dyn_node", "", dyn_entries, backend)
-            window = MainWindow(backend, initial_state=dyn_state, initial_mode="dynamic_reconfigure")
+            initial_state = TunerState("/lidar_node", "", initial_entries, backend)
+            window = MainWindow(backend, initial_state=initial_state, initial_mode="reload_params")
             window.show()
             QApplication.processEvents()
-            self.assertEqual(window._current_mode, "dynamic_reconfigure")
 
-            # Opening a YAML via _on_open_yaml_clicked resets mode to reload_params and applies live values.
+            # Opening a YAML via _on_open_yaml_clicked uses reload_params and applies live values.
             with patch.object(QFileDialog, "getOpenFileName", return_value=(yaml_path, "YAML Files")):
                 window._on_open_yaml_clicked()
                 QApplication.processEvents()
@@ -576,7 +561,7 @@ class TestMainWindow(unittest.TestCase):
                 handle.write(yaml_text)
 
             node1 = NodeTarget("/lidar_node", "/lidar_node/reload_params", yaml_path, mode="reload_params")
-            node2 = NodeTarget("/cam_node", "/cam_node/set_parameters", None, mode="dynamic_reconfigure")
+            node2 = NodeTarget("/cam_node", "/cam_node/reload_params", None, mode="reload_params")
             backend = _StubBackend(nodes=[node1])
             window = MainWindow(backend)
             window.show()
@@ -602,7 +587,7 @@ class TestMainWindow(unittest.TestCase):
             QApplication.processEvents()
 
             self.assertEqual(window.nodes_list.count(), 2)
-            self.assertEqual(window.nodes_list.item(1).text(), "/cam_node [dynrec]")
+            self.assertEqual(window.nodes_list.item(1).text(), "/cam_node [reload]")
             self.assertEqual(window.nodes_list.currentRow(), 0)
 
             window.close()

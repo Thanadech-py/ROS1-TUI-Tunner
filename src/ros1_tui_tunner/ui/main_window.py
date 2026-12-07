@@ -166,7 +166,7 @@ class MainWindow(QMainWindow):
         self.refresh_nodes_button.setCursor(Qt.PointingHandCursor)
         self.refresh_nodes_button.setMinimumHeight(28)
         self.refresh_nodes_button.setIcon(make_svg_icon(ICON_REFRESH_SVG, TEXT_PRIMARY, 14))
-        self.refresh_nodes_button.setToolTip("Discover ~reload_params and dynamic_reconfigure nodes (F5)")
+        self.refresh_nodes_button.setToolTip("Discover ~reload_params nodes (F5)")
         self.refresh_nodes_button.clicked.connect(lambda: self.refresh_nodes(select_current=True))
         nodes_header.addWidget(self.refresh_nodes_button)
         layout.addLayout(nodes_header)
@@ -382,8 +382,7 @@ class MainWindow(QMainWindow):
     def _update_config_path_label(self, config_path: str) -> None:
         clean = (config_path or "").strip()
         if not clean:
-            label = "(no YAML — dynamic_reconfigure)" if self._current_mode == "dynamic_reconfigure" else "(no YAML loaded)"
-            self.config_path_label.setText(label)
+            self.config_path_label.setText("(no YAML loaded)")
             self.config_path_label.setToolTip("No YAML file associated with the active state")
             return
         self.config_path_label.setText(os.path.basename(clean) or clean)
@@ -616,8 +615,7 @@ class MainWindow(QMainWindow):
             self._discovered_nodes = []
 
         for node in self._discovered_nodes:
-            tag = "dynrec" if node.mode == "dynamic_reconfigure" else "reload"
-            item = QListWidgetItem("{} [{}]".format(node.namespace, tag))
+            item = QListWidgetItem("{} [reload]".format(node.namespace))
             item.setData(Qt.UserRole, node)
             if node.config_file:
                 item.setToolTip(node.config_file)
@@ -677,27 +675,7 @@ class MainWindow(QMainWindow):
             self._highlight_matching_node()
 
     def load_node_target(self, target: NodeTarget) -> bool:
-        """Load parameters for a discovered NodeTarget (~reload_params or dynamic_reconfigure)."""
-        if target.mode == "dynamic_reconfigure" and (
-            not target.config_file or not os.path.isfile(target.config_file)
-        ):
-            try:
-                entries = self._backend.load_dynamic_reconfigure_entries(target.namespace)
-            except Exception as exc:
-                self._set_status("error", "ERROR", "Failed to load {}: {}".format(target.namespace, exc))
-                return False
-            new_state = TunerState(
-                node_ns=target.namespace,
-                config_path=target.config_file or "",
-                entries=entries,
-                backend=self._backend,
-            )
-            new_state.status_message = "Loaded {} parameter(s) from {}".format(
-                len(entries), target.namespace
-            )
-            self.set_state(new_state, mode="dynamic_reconfigure")
-            return True
-
+        """Load parameters for a discovered ~reload_params NodeTarget."""
         if target.config_file and os.path.isfile(target.config_file):
             return self.load_config_file(
                 target.config_file, node_ns=target.namespace, mode=target.mode

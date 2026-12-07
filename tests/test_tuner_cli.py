@@ -64,25 +64,25 @@ class TestTunerGuiStartup(unittest.TestCase):
         QApplication.processEvents()
         return window
 
-    def test_launch_gui_surfaces_error_when_dynrec_node_times_out(self) -> None:
+    def test_launch_gui_surfaces_error_when_node_yaml_fails_to_load(self) -> None:
         tuner_mod = _load_tuner_module()
-        dyn_node = NodeTarget("/dyn_node", "/dyn_node/set_parameters", None, mode="dynamic_reconfigure")
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            bad_yaml = os.path.join(tmp_dir, "bad.yaml")
+            with open(bad_yaml, "w", encoding="utf-8") as handle:
+                handle.write(":::invalid: [yaml\n")
 
-        with patch.object(
-            tuner_mod.RospyBackend, "discover_tunable_nodes", return_value=[dyn_node]
-        ), patch.object(
-            tuner_mod.RospyBackend,
-            "load_dynamic_reconfigure_entries",
-            side_effect=RuntimeError("RPC timeout waiting for /dyn_node/set_parameters"),
-        ):
-            window = self._run_launch_gui(tuner_mod, ["--node", "/dyn_node"])
+            reload_node = NodeTarget("/lidar_node", "/lidar_node/reload_params", bad_yaml, mode="reload_params")
+            with patch.object(
+                tuner_mod.RospyBackend, "discover_tunable_nodes", return_value=[reload_node]
+            ):
+                window = self._run_launch_gui(tuner_mod, ["--node", "/lidar_node"])
 
-        try:
-            self.assertEqual(window.status_pill.text(), "ERROR")
-            self.assertEqual(window.status_pill.property("state"), "error")
-            self.assertIn("RPC timeout", window.status_message_label.text())
-        finally:
-            window.close()
+            try:
+                self.assertEqual(window.status_pill.text(), "ERROR")
+                self.assertEqual(window.status_pill.property("state"), "error")
+                self.assertIn("/lidar_node", window.status_message_label.text())
+            finally:
+                window.close()
 
     def test_launch_gui_surfaces_error_when_target_node_not_discovered(self) -> None:
         tuner_mod = _load_tuner_module()
@@ -139,23 +139,27 @@ class TestTunerGuiStartup(unittest.TestCase):
 
     def test_launch_gui_surfaces_error_on_single_target_auto_open_failure(self) -> None:
         tuner_mod = _load_tuner_module()
-        dyn_node = NodeTarget("/dyn_node", "/dyn_node/set_parameters", None, mode="dynamic_reconfigure")
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            cfg_yaml = os.path.join(tmp_dir, "ok.yaml")
+            with open(cfg_yaml, "w", encoding="utf-8") as handle:
+                handle.write("gain: 1.0\n")
 
-        with patch.object(
-            tuner_mod.RospyBackend, "discover_tunable_nodes", return_value=[dyn_node]
-        ), patch.object(
-            tuner_mod.RospyBackend,
-            "load_dynamic_reconfigure_entries",
-            side_effect=RuntimeError("Service call failed"),
-        ):
-            window = self._run_launch_gui(tuner_mod, [])
+            reload_node = NodeTarget("/lidar_node", "/lidar_node/reload_params", cfg_yaml, mode="reload_params")
+            with patch.object(
+                tuner_mod.RospyBackend, "discover_tunable_nodes", return_value=[reload_node]
+            ), patch.object(
+                tuner_mod,
+                "build_state_from_config",
+                side_effect=RuntimeError("Service call failed"),
+            ):
+                window = self._run_launch_gui(tuner_mod, [])
 
-        try:
-            self.assertEqual(window.status_pill.text(), "ERROR")
-            self.assertEqual(window.status_pill.property("state"), "error")
-            self.assertIn("Service call failed", window.status_message_label.text())
-        finally:
-            window.close()
+            try:
+                self.assertEqual(window.status_pill.text(), "ERROR")
+                self.assertEqual(window.status_pill.property("state"), "error")
+                self.assertIn("Service call failed", window.status_message_label.text())
+            finally:
+                window.close()
 
     def test_launch_gui_surfaces_error_when_reload_node_has_no_config_file(self) -> None:
         tuner_mod = _load_tuner_module()

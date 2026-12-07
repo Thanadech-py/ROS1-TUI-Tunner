@@ -3,13 +3,11 @@
 A universal parameter tuner for ROS1 nodes featuring both a lightweight **`curses` Terminal UI (TUI)** and a dark-themed **PyQt5 Desktop GUI** designed to sit side-by-side with RViz.
 
 - **Zero-overhead TUI mode:** Runs in any terminal or SSH session using Python's standard library `curses` and `PyYAML`—PyQt5 is **never imported** unless GUI mode is selected.
-- **Dual ROS1 backend support:**
-  - **`~reload_params` + `.yaml`:** Updates parameters on the ROS Parameter Server, calls `~reload_params` (`std_srvs/Trigger`), and saves tuned values back to `.yaml` while preserving `#` comments and key order.
-  - **`dynamic_reconfigure` (GUI mode):** Auto-discovers nodes exposing `*/set_parameters` (`dynamic_reconfigure/Reconfigure`), renders typed controls with min/max slider bounds and parameter descriptions, pushes updates live, and lets you export snapshots with `Save As...`.
+- **`~reload_params` + `.yaml` backend:** Updates parameters on the ROS Parameter Server, calls `~reload_params` (`std_srvs/Trigger`), and saves tuned values back to `.yaml` while preserving `#` comments and key order.
 
 ## Setup
 
-Requires ROS1 (`rospy`, `std_srvs`, `dynamic_reconfigure`, `rospkg`, `rosservice`) and `python3-yaml`.  
+Requires ROS1 (`rospy`, `std_srvs`, `rospkg`, `rosservice`) and `python3-yaml`.  
 For the optional desktop GUI mode, `python3-pyqt5` is also required (already standard on Ubuntu 20.04 ROS Noetic desktop installs).
 
 1. Place this repository inside your Catkin workspace `src/` directory:
@@ -26,9 +24,7 @@ For the optional desktop GUI mode, `python3-pyqt5` is also required (already sta
 
 ## Preparing a Target Node
 
-`ros1_tui_tunner` discovers nodes automatically using either of two ROS1 mechanisms:
-
-### Option A: `~reload_params` + `.yaml` (Supported in both TUI & GUI)
+`ros1_tui_tunner` discovers nodes automatically via `~reload_params` + `.yaml` (supported in both TUI & GUI):
 
 1. **Expose `~reload_params` (Required):** Load the node's `.yaml` parameters into its private namespace and advertise a private service `~reload_params` of type `std_srvs/Trigger` that re-reads parameters from the private namespace (`ros::NodeHandle("~")` in C++ or `rospy.get_param("~...")` in Python) and returns `success=True`.
 2. **Set `~config_file` (Optional, for zero-flag discovery):** Set `~config_file` to the node's `.yaml` path in your `.launch` file:
@@ -39,10 +35,6 @@ For the optional desktop GUI mode, `python3-pyqt5` is also required (already sta
    </node>
    ```
    If `~config_file` is omitted, the node is still discovered and you will be prompted for the `.yaml` path (or you can pass `--config`).
-
-### Option B: `dynamic_reconfigure` (Supported in GUI mode)
-
-Any standard `dynamic_reconfigure` server advertising `<node>/set_parameters` (`dynamic_reconfigure/Reconfigure`) is discovered automatically (tagged `[dynrec]` in the GUI node list) with no `.yaml` file required.
 
 ## Usage
 
@@ -84,7 +76,7 @@ You can also target a specific node directly via CLI flags (or ROS private param
 
 ```bash
 rosrun ros1_tui_tunner tuner --node /my_node --config /path/to/my_node.yaml
-rosrun ros1_tui_tunner tuner_gui --node /my_dynrec_node
+rosrun ros1_tui_tunner tuner_gui --node /my_node
 ```
 
 *(If `~config_file` is already set on `/my_node`, `--node /my_node` alone is enough.)*
@@ -93,7 +85,7 @@ rosrun ros1_tui_tunner tuner_gui --node /my_dynrec_node
 
 The PyQt5 GUI uses a compact 2-column dark-themed window (`~820x680`, minimum `640x480`) built to sit cleanly beside RViz on one screen so you can watch point clouds, detections, or costmaps react while tuning:
 
-1. **Left Sidebar:** Discovered ROS nodes (`[reload]` and `[dynrec]`), parameter group navigator, and `Open YAML...` (`Ctrl+O`) / `Refresh` (`F5`) actions.
+1. **Left Sidebar:** Discovered ROS nodes (`[reload]`), parameter group navigator, and `Open YAML...` (`Ctrl+O`) / `Refresh` (`F5`) actions.
 2. **Right Parameter Workspace:** Real-time search box (`Ctrl+F`), collapsible group sections, typed parameter cards (sliders + high-precision spinboxes for `float`/`int`, toggle switches for `bool`, text fields for `str`), and `[read-only]` indicators for non-scalar entries.
 3. **Live Push & Save:** Edits are debounced (~50 ms) and pushed immediately to ROS, showing a live status pill (`LIVE` / `ERROR`) and modified count badge. Click `Revert All` to restore baseline values, use `Save YAML` (`Ctrl+S`) to write back to the `.yaml` preserving `#` comments and key order, or `Save As...` to export a new `.yaml` snapshot.
 
