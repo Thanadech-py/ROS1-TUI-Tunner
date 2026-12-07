@@ -166,7 +166,7 @@ class MainWindow(QMainWindow):
         self.refresh_nodes_button.setCursor(Qt.PointingHandCursor)
         self.refresh_nodes_button.setMinimumHeight(28)
         self.refresh_nodes_button.setIcon(make_svg_icon(ICON_REFRESH_SVG, TEXT_PRIMARY, 14))
-        self.refresh_nodes_button.setToolTip("Discover ~reload_params and dynamic_reconfigure nodes")
+        self.refresh_nodes_button.setToolTip("Discover ~reload_params and dynamic_reconfigure nodes (F5)")
         self.refresh_nodes_button.clicked.connect(lambda: self.refresh_nodes(select_current=True))
         nodes_header.addWidget(self.refresh_nodes_button)
         layout.addLayout(nodes_header)
@@ -193,7 +193,7 @@ class MainWindow(QMainWindow):
         self.open_yaml_button.setCursor(Qt.PointingHandCursor)
         self.open_yaml_button.setMinimumHeight(28)
         self.open_yaml_button.setIcon(make_svg_icon(ICON_FOLDER_SVG, TEXT_PRIMARY, 14))
-        self.open_yaml_button.setToolTip("Load parameters from a YAML file")
+        self.open_yaml_button.setToolTip("Load parameters from a YAML file (Ctrl+O)")
         self.open_yaml_button.clicked.connect(self._on_open_yaml_clicked)
         layout.addWidget(self.open_yaml_button)
 
@@ -325,6 +325,14 @@ class MainWindow(QMainWindow):
         self._shortcut_save.setContext(Qt.WidgetWithChildrenShortcut)
         self._shortcut_save.activated.connect(self.save_yaml)
 
+        self._shortcut_open = QShortcut(QKeySequence("Ctrl+O"), self)
+        self._shortcut_open.setContext(Qt.WidgetWithChildrenShortcut)
+        self._shortcut_open.activated.connect(self._on_open_yaml_clicked)
+
+        self._shortcut_refresh = QShortcut(QKeySequence("F5"), self)
+        self._shortcut_refresh.setContext(Qt.WidgetWithChildrenShortcut)
+        self._shortcut_refresh.activated.connect(lambda: self.refresh_nodes(select_current=True))
+
     def _focus_search(self) -> None:
         self.search_input.setFocus(Qt.ShortcutFocusReason)
         self.search_input.selectAll()
@@ -339,6 +347,10 @@ class MainWindow(QMainWindow):
                 style.polish(self.status_pill)
         self.status_message_label.setText(message)
         self.status_message_label.setToolTip(message)
+
+    def show_error_status(self, message: str) -> None:
+        """Display an error status pill and message banner in the workspace toolbar."""
+        self._set_status("error", "ERROR", message)
 
     def _clear_workspace(self) -> None:
         self.cards_by_key.clear()

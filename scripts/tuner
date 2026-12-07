@@ -80,21 +80,12 @@ def _launch_tui(args) -> int:
     return 0
 
 
-def _launch_gui(args) -> int:
-    from PyQt5.QtCore import QTimer
-    from PyQt5.QtWidgets import QApplication
-
+def _resolve_gui_startup_state(
+    backend: RospyBackend,
+    node_ns: Optional[str],
+    config_path: Optional[str],
+):
     from ros1_tui_tunner.tuner_state import TunerState
-    from ros1_tui_tunner.ui.main_window import MainWindow
-    from ros1_tui_tunner.ui.theme import DARK_THEME_QSS
-
-    rospy.init_node("ros1_tui_tunner_gui", anonymous=True, disable_signals=True)
-    node_ns = args.node or rospy.get_param("~node", None)
-    config_path = args.config or rospy.get_param("~config", None)
-
-    backend = RospyBackend()
-    initial_state = None
-    initial_mode = "reload_params"
 
     def _build_dynrec_state(target_ns: str, cfg_path: str = "") -> TunerState:
         entries = backend.load_dynamic_reconfigure_entries(target_ns)
@@ -107,53 +98,88 @@ def _launch_gui(args) -> int:
         state.status_message = "Loaded {} parameter(s) from {}".format(len(entries), target_ns)
         return state
 
-    if node_ns and config_path:
-        expanded = os.path.expanduser(str(config_path))
-        if not os.path.isfile(expanded):
-            sys.stderr.write("Config file not found: {}\n".format(expanded))
-            return 1
-        norm_ns = _normalize_ns(str(node_ns))
-        matched = _find_target(backend.discover_tunable_nodes(), norm_ns)
-        if matched is not None:
-            initial_mode = matched.mode
-            norm_ns = matched.namespace
-        initial_state = build_state_from_config(norm_ns, expanded, backend)
-    elif config_path:
-        expanded = os.path.expanduser(str(config_path))
-        if not os.path.isfile(expanded):
-            sys.stderr.write("Config file not found: {}\n".format(expanded))
-            return 1
-        initial_state = build_state_from_config("/", expanded, backend)
-    elif node_ns:
-        norm_ns = _normalize_ns(str(node_ns))
-        matched = _find_target(backend.discover_tunable_nodes(), norm_ns)
-        if matched is not None:
-            initial_mode = matched.mode
-            if matched.mode == "dynamic_reconfigure" and (
-                not matched.config_file or not os.path.isfile(matched.config_file)
-            ):
-                initial_state = _build_dynrec_state(matched.namespace, matched.config_file or "")
-            elif matched.config_file and os.path.isfile(matched.config_file):
-                initial_state = build_state_from_config(
-                    matched.namespace, matched.config_file, backend
+    def _load_target_state(target: NodeTarget) -> Optional[TunerState]:
+        if target.mode == "dynamic_reconfigure" and (
+            not target.config_file or not os.path.isfile(target.config_file)
+        ):
+            return _build_dynrec_state(target.namespace, target.config_file or "")
+        if target.config_file and os.path.isfile(target.config_file):
+            return build_state_from_config(target.namespace, target.config_file, backend)
+        return None
+
+    initial_state = None
+    initial_mode = "reload_params"
+    startup_error: Optional[str] = None
+
+    try:
+        if node_ns and config_path:
+            expanded = os.path.expanduser(str(config_path))
+            norm_ns = _normalize_ns(str(node_ns))
+            matched = _find_target(backend.discover_tunable_nodes(), norm_ns)
+            if matched is not None:
+                initial_mode = matched.mode
+                norm_ns = matched.namespace
+            initial_state = build_state_from_config(norm_ns, expanded, backend)
+        elif config_path:
+            expanded = os.path.expanduser(str(config_path))
+            initial_state = build_state_from_config("/", expanded, backend)
+        elif node_ns:
+            norm_ns = _normalize_ns(str(node_ns))
+            matched = _find_target(backend.discover_tunable_nodes(), norm_ns)
+            if matched is None:
+                startup_error = "Node {} not discovered yet — click Refresh or Open YAML...".format(
+                    norm_ns
                 )
-    else:
-        targets = backend.discover_tunable_nodes()
-        if len(targets) == 1:
-            target = targets[0]
-            initial_mode = target.mode
-            try:
-                if target.mode == "dynamic_reconfigure" and (
-                    not target.config_file or not os.path.isfile(target.config_file)
-                ):
-                    initial_state = _build_dynrec_state(target.namespace, target.config_file or "")
-                elif target.config_file and os.path.isfile(target.config_file):
-                    initial_state = build_state_from_config(
-                        target.namespace, target.config_file, backend
+            else:
+                initial_mode = matched.mode
+                initial_state = _load_target_state(matched)
+                if initial_state is None:
+                    initial_mode = "reload_params"
+                    startup_error = "No YAML config path found for {} — click Open YAML...".format(
+                        matched.namespace
                     )
-            except Exception:
-                initial_state = None
-                initial_mode = "reload_params"
+        else:
+            targets = backend.discover_tunable_nodes()
+            if len(targets) == 1:
+                target = targets[0]
+                initial_mode = target.mode
+                initial_state = _load_target_state(target)
+                if initial_state is None:
+                    initial_mode = "reload_params"
+    except Exception as exc:
+        initial_state = None
+        initial_mode = "reload_params"
+        target_label = (
+            _normalize_ns(str(node_ns))
+            if node_ns
+            else (os.path.expanduser(str(config_path)) if config_path else "initial target")
+        )
+        startup_error = "Failed to load {}: {}".format(target_label, exc)
+
+    return initial_state, initial_mode, startup_error
+
+
+def _launch_gui(args) -> int:
+    from PyQt5.QtCore import QTimer
+    from PyQt5.QtWidgets import QApplication
+
+    from ros1_tui_tunner.ui.main_window import MainWindow
+    from ros1_tui_tunner.ui.theme import DARK_THEME_QSS
+
+    rospy.init_node("ros1_tui_tunner_gui", anonymous=True, disable_signals=True)
+    node_ns = args.node or rospy.get_param("~node", None)
+    config_path = args.config or rospy.get_param("~config", None)
+
+    if config_path:
+        expanded = os.path.expanduser(str(config_path))
+        if not os.path.isfile(expanded):
+            sys.stderr.write("Config file not found: {}\n".format(expanded))
+            return 1
+
+    backend = RospyBackend()
+    initial_state, initial_mode, startup_error = _resolve_gui_startup_state(
+        backend, node_ns, config_path
+    )
 
     app = QApplication.instance() or QApplication(sys.argv[:1])
     app.setStyleSheet(DARK_THEME_QSS)
@@ -165,6 +191,8 @@ def _launch_gui(args) -> int:
     sigint_timer.start()
 
     window = MainWindow(backend, initial_state=initial_state, initial_mode=initial_mode)
+    if startup_error:
+        window.show_error_status(startup_error)
     window.show()
     return int(app.exec_())
 

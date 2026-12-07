@@ -568,6 +568,45 @@ class TestMainWindow(unittest.TestCase):
             with patch.object(QMessageBox, "question", return_value=QMessageBox.Discard):
                 window.close()
 
+    def test_main_window_ctrl_o_and_f5_shortcuts(self) -> None:
+        yaml_text = "clustering:\n  eps: 0.2\n"
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            yaml_path = os.path.join(tmp_dir, "shortcut_open.yaml")
+            with open(yaml_path, "w", encoding="utf-8") as handle:
+                handle.write(yaml_text)
+
+            node1 = NodeTarget("/lidar_node", "/lidar_node/reload_params", yaml_path, mode="reload_params")
+            node2 = NodeTarget("/cam_node", "/cam_node/set_parameters", None, mode="dynamic_reconfigure")
+            backend = _StubBackend(nodes=[node1])
+            window = MainWindow(backend)
+            window.show()
+            QApplication.setActiveWindow(window)
+            QApplication.processEvents()
+
+            self.assertEqual(window.nodes_list.count(), 1)
+
+            # Ctrl+O opens QFileDialog and loads the selected YAML file.
+            with patch.object(QFileDialog, "getOpenFileName", return_value=(yaml_path, "YAML Files")) as mock_open:
+                QTest.keyClick(window, Qt.Key_O, Qt.ControlModifier)
+                QApplication.processEvents()
+                mock_open.assert_called_once()
+
+            self.assertIsNotNone(window._state)
+            self.assertIn("clustering/eps", window.cards_by_key)
+            self.assertEqual(window._state.config_path, yaml_path)
+
+            # F5 refreshes discovered nodes and keeps the active node selected.
+            window._state.node_ns = "/lidar_node"
+            backend.nodes.append(node2)
+            QTest.keyClick(window, Qt.Key_F5)
+            QApplication.processEvents()
+
+            self.assertEqual(window.nodes_list.count(), 2)
+            self.assertEqual(window.nodes_list.item(1).text(), "/cam_node [dynrec]")
+            self.assertEqual(window.nodes_list.currentRow(), 0)
+
+            window.close()
+
 
 if __name__ == "__main__":
     unittest.main()

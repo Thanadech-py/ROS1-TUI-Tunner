@@ -94,8 +94,8 @@ rosrun ros1_tui_tunner tuner_gui --node /my_dynrec_node
 The PyQt5 GUI uses a compact 2-column dark-themed window (`~820x680`, minimum `640x480`) built to sit cleanly beside RViz on one screen so you can watch point clouds, detections, or costmaps react while tuning:
 
 1. **Left Sidebar:** Discovered ROS nodes (`[reload]` and `[dynrec]`), parameter group navigator, and `Open YAML...` (`Ctrl+O`) / `Refresh` (`F5`) actions.
-2. **Right Parameter Workspace:** Real-time search box (`Ctrl+F`), collapsible group sections, typed parameter cards (sliders + high-precision spinboxes for `float`/`int`, toggle switches for `bool`, text fields for `str`), and `[ro]` indicators for non-scalar entries.
-3. **Live Push & Save:** Edits are debounced (~50 ms) and pushed immediately to ROS, showing a live status pill (`LIVE` / `ERROR`) and modified count badge. Use `Revert` (`Ctrl+Z`) to restore baseline values, `Save` (`Ctrl+S`) to write back to the `.yaml` preserving `#` comments and key order, or `Save As...` to export a new `.yaml` snapshot.
+2. **Right Parameter Workspace:** Real-time search box (`Ctrl+F`), collapsible group sections, typed parameter cards (sliders + high-precision spinboxes for `float`/`int`, toggle switches for `bool`, text fields for `str`), and `[read-only]` indicators for non-scalar entries.
+3. **Live Push & Save:** Edits are debounced (~50 ms) and pushed immediately to ROS, showing a live status pill (`LIVE` / `ERROR`) and modified count badge. Click `Revert All` to restore baseline values, use `Save YAML` (`Ctrl+S`) to write back to the `.yaml` preserving `#` comments and key order, or `Save As...` to export a new `.yaml` snapshot.
 
 ## TUI Mode Controls
 
