@@ -10,7 +10,7 @@ from unittest.mock import patch
 import yaml
 from PyQt5.QtCore import Qt
 from PyQt5.QtTest import QTest
-from PyQt5.QtWidgets import QApplication, QMessageBox
+from PyQt5.QtWidgets import QApplication, QFileDialog, QMessageBox
 
 from ros1_tui_tunner.ros_backend import NodeTarget, ParamBackend
 from ros1_tui_tunner.tuner_state import TunerState
@@ -34,19 +34,25 @@ class _StubBackend(ParamBackend):
         nodes: Optional[List[NodeTarget]] = None,
         dynrec_entries: Optional[List[ParamEntry]] = None,
         reload_result: Tuple[bool, str] = (True, "ok"),
+        live_values: Optional[Dict[str, Any]] = None,
+        dynrec_error: Optional[Exception] = None,
     ) -> None:
         self.nodes = list(nodes or [])
         self.dynrec_entries = list(dynrec_entries or [])
         self.reload_result = reload_result
+        self.live_values = dict(live_values or {})
+        self.dynrec_error = dynrec_error
         self.set_and_reload_calls: List[Tuple[str, Dict[str, Any], str]] = []
 
     def discover_tunable_nodes(self) -> List[NodeTarget]:
         return list(self.nodes)
 
     def fetch_live_values(self, namespace: str, entries: List[ParamEntry]) -> Dict[str, Any]:
-        return {}
+        return dict(self.live_values)
 
     def load_dynamic_reconfigure_entries(self, namespace: str) -> List[ParamEntry]:
+        if self.dynrec_error is not None:
+            raise self.dynrec_error
         return list(self.dynrec_entries)
 
     def set_and_reload(
@@ -384,6 +390,183 @@ class TestMainWindow(unittest.TestCase):
             self.assertEqual(window._current_mode, "dynamic_reconfigure")
 
             window.close()
+
+    def test_main_window_close_save_flushes_pending_debounced_edits(self) -> None:
+        yaml_text = "clustering:\n  eps: 0.2 # radius\n"
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            yaml_path = os.path.join(tmp_dir, "params.yaml")
+            with open(yaml_path, "w", encoding="utf-8") as handle:
+                handle.write(yaml_text)
+
+            entries = load_yaml_entries(yaml_path)
+            backend = _StubBackend()
+            state = TunerState("/lidar_node", yaml_path, entries, backend)
+            window = MainWindow(backend, initial_state=state)
+            window.show()
+            QApplication.processEvents()
+
+            # Trigger edit without waiting for 50 ms debounce timer.
+            window.cards_by_key["clustering/eps"].spinbox.setValue(0.42)
+            self.assertEqual(len(backend.set_and_reload_calls), 0)
+
+            with patch.object(QMessageBox, "question", return_value=QMessageBox.Save):
+                window.close()
+
+            self.assertFalse(window.isVisible())
+            self.assertEqual(len(backend.set_and_reload_calls), 1)
+            ns, updates, mode = backend.set_and_reload_calls[0]
+            self.assertEqual(ns, "/lidar_node")
+            self.assertEqual(mode, "reload_params")
+            self.assertAlmostEqual(float(updates["clustering/eps"]), 0.42, places=4)
+
+            with open(yaml_path, "r", encoding="utf-8") as handle:
+                saved_text = handle.read()
+            self.assertIn("0.42", saved_text)
+            self.assertIn("# radius", saved_text)
+
+            # Also verify save_yaml_as flushes pending debounced edits.
+            window2 = MainWindow(
+                backend,
+                initial_state=TunerState("/lidar_node", yaml_path, load_yaml_entries(yaml_path), backend),
+            )
+            window2.show()
+            QApplication.processEvents()
+            backend.set_and_reload_calls.clear()
+            window2.cards_by_key["clustering/eps"].spinbox.setValue(0.77)
+            self.assertEqual(len(backend.set_and_reload_calls), 0)
+            export_path = os.path.join(tmp_dir, "exported.yaml")
+            self.assertTrue(window2.save_yaml_as(export_path))
+            self.assertEqual(len(backend.set_and_reload_calls), 1)
+            self.assertAlmostEqual(float(backend.set_and_reload_calls[0][1]["clustering/eps"]), 0.77, places=4)
+            window2.close()
+
+    def test_main_window_save_yaml_as_preserves_comments_from_existing_file(self) -> None:
+        yaml_text = (
+            "# Header comment\n"
+            "clustering:\n"
+            "  eps: 0.2 # inline radius\n"
+            "  min_pts: 4 # keep untouched\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            src_path = os.path.join(tmp_dir, "src.yaml")
+            dest_path = os.path.join(tmp_dir, "dest.yaml")
+            with open(src_path, "w", encoding="utf-8") as handle:
+                handle.write(yaml_text)
+
+            entries = load_yaml_entries(src_path)
+            backend = _StubBackend()
+            state = TunerState("/lidar_node", src_path, entries, backend)
+            window = MainWindow(backend, initial_state=state)
+            window.show()
+            QApplication.processEvents()
+
+            window.cards_by_key["clustering/eps"].spinbox.setValue(0.55)
+            QApplication.processEvents()
+            self.assertTrue(window.save_yaml_as(dest_path))
+
+            with open(dest_path, "r", encoding="utf-8") as handle:
+                dest_text = handle.read()
+            self.assertIn("# Header comment", dest_text)
+            self.assertIn("# inline radius", dest_text)
+            self.assertIn("# keep untouched", dest_text)
+            self.assertIn("0.55", dest_text)
+            window.close()
+
+    def test_main_window_node_switch_prompts_and_restores_selection_on_cancel_or_failure(self) -> None:
+        yaml_text = "clustering:\n  eps: 0.2\n"
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            yaml_path = os.path.join(tmp_dir, "node.yaml")
+            with open(yaml_path, "w", encoding="utf-8") as handle:
+                handle.write(yaml_text)
+
+            nodes = [
+                NodeTarget("/lidar_node", "/lidar_node/reload_params", yaml_path, mode="reload_params"),
+                NodeTarget("/broken_dyn", "/broken_dyn/set_parameters", None, mode="dynamic_reconfigure"),
+            ]
+            backend = _StubBackend(nodes=nodes, dynrec_error=RuntimeError("RPC timeout"))
+
+            # When initial_state is None and load_node_target fails, selection is cleared.
+            empty_win = MainWindow(backend)
+            empty_win.show()
+            QApplication.processEvents()
+            empty_win.nodes_list.setCurrentRow(1)
+            empty_win._on_node_item_clicked(empty_win.nodes_list.item(1))
+            QApplication.processEvents()
+            self.assertEqual(empty_win.nodes_list.currentRow(), -1)
+            self.assertEqual(len(empty_win.nodes_list.selectedItems()), 0)
+            empty_win.close()
+
+            # Load node 0, dirty it, then cancel unsaved-changes prompt when clicking node 1.
+            win = MainWindow(backend)
+            win.show()
+            QApplication.processEvents()
+            win._on_node_item_clicked(win.nodes_list.item(0))
+            QApplication.processEvents()
+            self.assertEqual(win.nodes_list.currentRow(), 0)
+
+            win.cards_by_key["clustering/eps"].spinbox.setValue(0.9)
+            QApplication.processEvents()
+
+            with patch.object(QMessageBox, "question", return_value=QMessageBox.Cancel) as mock_q:
+                win.nodes_list.setCurrentRow(1)
+                win._on_node_item_clicked(win.nodes_list.item(1))
+                QApplication.processEvents()
+                mock_q.assert_called_once()
+            self.assertEqual(win.nodes_list.currentRow(), 0)
+            self.assertEqual(win._state.node_ns, "/lidar_node")
+
+            # Discard unsaved changes, then load_node_target fails -> restores selection to node 0.
+            with patch.object(QMessageBox, "question", return_value=QMessageBox.Discard):
+                win.nodes_list.setCurrentRow(1)
+                win._on_node_item_clicked(win.nodes_list.item(1))
+                QApplication.processEvents()
+            self.assertEqual(win.nodes_list.currentRow(), 0)
+            self.assertEqual(win._state.node_ns, "/lidar_node")
+            self.assertEqual(win.status_pill.text(), "ERROR")
+
+            with patch.object(QMessageBox, "question", return_value=QMessageBox.Discard):
+                win.close()
+
+    def test_main_window_load_config_applies_live_values_and_open_yaml_resets_mode(self) -> None:
+        yaml_text = "clustering:\n  eps: 0.2\n"
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            yaml_path = os.path.join(tmp_dir, "live.yaml")
+            with open(yaml_path, "w", encoding="utf-8") as handle:
+                handle.write(yaml_text)
+
+            dyn_entries = [
+                ParamEntry(
+                    key_path=("gain",),
+                    dotted_key="gain",
+                    name="gain",
+                    group="(root)",
+                    value=1.0,
+                    original_value=1.0,
+                    value_type="float",
+                )
+            ]
+            backend = _StubBackend(
+                dynrec_entries=dyn_entries,
+                live_values={"clustering/eps": 0.65},
+            )
+            dyn_state = TunerState("/dyn_node", "", dyn_entries, backend)
+            window = MainWindow(backend, initial_state=dyn_state, initial_mode="dynamic_reconfigure")
+            window.show()
+            QApplication.processEvents()
+            self.assertEqual(window._current_mode, "dynamic_reconfigure")
+
+            # Opening a YAML via _on_open_yaml_clicked resets mode to reload_params and applies live values.
+            with patch.object(QFileDialog, "getOpenFileName", return_value=(yaml_path, "YAML Files")):
+                window._on_open_yaml_clicked()
+                QApplication.processEvents()
+
+            self.assertEqual(window._current_mode, "reload_params")
+            self.assertAlmostEqual(float(window.cards_by_key["clustering/eps"].spinbox.value()), 0.65, places=4)
+            self.assertTrue(window._state.has_unsaved_changes())
+            self.assertEqual(window.modified_count_badge.text(), "1 modified")
+
+            with patch.object(QMessageBox, "question", return_value=QMessageBox.Discard):
+                window.close()
 
 
 if __name__ == "__main__":

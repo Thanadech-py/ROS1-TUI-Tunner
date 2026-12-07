@@ -615,10 +615,12 @@ class MainWindow(QMainWindow):
             self._highlight_matching_node()
 
     def _highlight_matching_node(self) -> None:
-        if self._state is None:
-            return
         self.nodes_list.blockSignals(True)
         try:
+            self.nodes_list.clearSelection()
+            self.nodes_list.setCurrentRow(-1)
+            if self._state is None:
+                return
             for row in range(self.nodes_list.count()):
                 item = self.nodes_list.item(row)
                 node = item.data(Qt.UserRole)
@@ -659,7 +661,8 @@ class MainWindow(QMainWindow):
         if not self._confirm_discard_unsaved():
             self._highlight_matching_node()
             return
-        self.load_node_target(node)
+        if not self.load_node_target(node):
+            self._highlight_matching_node()
 
     def load_node_target(self, target: NodeTarget) -> bool:
         """Load parameters for a discovered NodeTarget (~reload_params or dynamic_reconfigure)."""
@@ -717,7 +720,7 @@ class MainWindow(QMainWindow):
             "YAML Files (*.yaml *.yml);;All Files (*)",
         )
         if chosen:
-            self.load_config_file(chosen)
+            self.load_config_file(chosen, mode="reload_params")
 
     def load_config_file(
         self,
@@ -733,7 +736,11 @@ class MainWindow(QMainWindow):
             return False
 
         target_ns = node_ns if node_ns is not None else (self._state.node_ns if self._state is not None else "/")
-        target_mode = mode if mode is not None else self._current_mode
+        target_mode = (
+            mode
+            if mode is not None
+            else ("reload_params" if node_ns is None else self._current_mode)
+        )
         try:
             live = self._backend.fetch_live_values(target_ns, entries)
         except Exception:
@@ -757,6 +764,12 @@ class MainWindow(QMainWindow):
         self.set_state(new_state, mode=target_mode)
         return True
 
+    def _flush_if_pending(self) -> None:
+        if self._debounce_timer.isActive():
+            self._debounce_timer.stop()
+        if self._pending_updates:
+            self._flush_pending_updates()
+
     def save_yaml(self) -> bool:
         """Save current parameter values to the active YAML path preserving comments."""
         if self._state is None:
@@ -769,6 +782,8 @@ class MainWindow(QMainWindow):
             self.status_message_label.setText(msg)
             self.status_message_label.setToolTip(msg)
             return False
+
+        self._flush_if_pending()
 
         ok = self._state.save_to_file()
         if ok:
@@ -797,6 +812,8 @@ class MainWindow(QMainWindow):
             if not chosen:
                 return False
             dest_path = chosen
+
+        self._flush_if_pending()
 
         src_path = (self._state.config_path or "").strip()
         try:
