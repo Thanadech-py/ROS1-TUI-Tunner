@@ -140,3 +140,17 @@ def test_default_bounds_for_entry_handles_zero_positive_and_negative():
     assert default_bounds_for_entry(float_small_pos) == (0.0, 1.0)
     assert default_bounds_for_entry(float_large_pos) == (0.0, 7.5)
     assert default_bounds_for_entry(float_neg) == (-1.5, 1.5)
+
+
+def test_default_bounds_for_entry_ignores_non_finite_bounds():
+    inf_bounds = ParamEntry(
+        ("ctrl", "unbounded"), "ctrl/unbounded", "unbounded", "ctrl", 2.0, 2.0, "float",
+        min_val=float("-inf"), max_val=float("inf"),
+    )
+    assert default_bounds_for_entry(inf_bounds) == (0.0, 6.0)
+
+    nan_bounds = ParamEntry(
+        ("ctrl", "nan_bound"), "ctrl/nan_bound", "nan_bound", "ctrl", 0, 0, "int",
+        min_val=float("nan"), max_val=5.0,
+    )
+    assert default_bounds_for_entry(nan_bounds) == (-10.0, 10.0)

@@ -1,4 +1,9 @@
-from ros1_tui_tunner.ros_backend import NodeTarget, RospyBackend
+import sys
+import types
+
+import pytest
+
+from ros1_tui_tunner.ros_backend import NodeTarget, RospyBackend, _Ros1Transport
 from ros1_tui_tunner.yaml_store import ParamEntry
 
 
@@ -221,3 +226,117 @@ def test_dynamic_reconfigure_load_and_update():
     ok_fail, err_msg = backend.set_and_reload("/lidar_filter", {"gain": 4.0}, mode="dynamic_reconfigure")
     assert ok_fail is False
     assert "unavailable" in err_msg
+
+
+def test_discover_prefers_dynamic_reconfigure_when_reload_params_has_no_config_file():
+    transport = FakeTransport(
+        services=[
+            "/move_base/reload_params",
+            "/move_base/set_parameters",
+        ],
+        service_types={
+            "/move_base/reload_params": "std_srvs/Trigger",
+            "/move_base/set_parameters": "dynamic_reconfigure/Reconfigure",
+        },
+        params={},
+    )
+    backend = RospyBackend(transport=transport)
+    assert backend.discover_tunable_nodes() == [
+        NodeTarget(
+            "/move_base",
+            "/move_base/set_parameters",
+            None,
+            mode="dynamic_reconfigure",
+        )
+    ]
+
+
+def test_load_dynamic_reconfigure_entries_normalizes_non_finite_bounds_defaults_and_empty_names():
+    transport = FakeTransport(
+        services=[],
+        service_types={},
+        params={},
+        dyn_descriptions=[
+            {
+                "name": "",
+                "type": "double",
+                "min": 0.0,
+                "max": 1.0,
+                "default": 0.5,
+                "description": "ignored",
+            },
+            {
+                "name": "unbounded_gain",
+                "type": "double",
+                "min": float("-inf"),
+                "max": float("inf"),
+                "default": 1.5,
+                "description": "Unbounded double",
+            },
+            {
+                "name": "half_nan",
+                "type": "double",
+                "min": float("nan"),
+                "max": 10.0,
+                "default": 2.0,
+                "description": "NaN min",
+            },
+        ],
+        dyn_config={},
+    )
+    backend = RospyBackend(transport=transport)
+    entries = backend.load_dynamic_reconfigure_entries("/dyn")
+
+    assert [e.dotted_key for e in entries] == ["unbounded_gain", "half_nan"]
+    assert entries[0].value == 1.5
+    assert entries[0].original_value == 1.5
+    assert entries[0].min_val is None
+    assert entries[0].max_val is None
+    assert entries[1].min_val is None
+    assert entries[1].max_val == 10.0
+
+
+def test_set_and_reload_rejects_unsupported_mode():
+    backend = RospyBackend(transport=FakeTransport(services=[], service_types={}, params={}))
+    ok, msg = backend.set_and_reload("/node", {"a": 1}, mode="invalid_mode")
+    assert ok is False
+    assert "Unsupported" in msg
+
+
+def test_transport_get_dynamic_reconfigure_state_raises_on_timeout(monkeypatch):
+    class FakeClient:
+        descriptions_result = None
+        config_result = {}
+        closed = False
+
+        def __init__(self, namespace, timeout=None):
+            self.namespace = namespace
+            self.timeout = timeout
+
+        def get_parameter_descriptions(self, timeout=None):
+            return type(self).descriptions_result
+
+        def get_configuration(self, timeout=None):
+            return type(self).config_result
+
+        def close(self):
+            type(self).closed = True
+
+    fake_client_mod = types.ModuleType("dynamic_reconfigure.client")
+    fake_client_mod.Client = FakeClient
+    fake_pkg = types.ModuleType("dynamic_reconfigure")
+    fake_pkg.client = fake_client_mod
+    monkeypatch.setitem(sys.modules, "dynamic_reconfigure", fake_pkg)
+    monkeypatch.setitem(sys.modules, "dynamic_reconfigure.client", fake_client_mod)
+
+    transport = _Ros1Transport(timeout_sec=0.5)
+    with pytest.raises(RuntimeError, match="descriptions"):
+        transport.get_dynamic_reconfigure_state("/dyn")
+    assert FakeClient.closed is True
+
+    FakeClient.closed = False
+    FakeClient.descriptions_result = []
+    FakeClient.config_result = None
+    with pytest.raises(RuntimeError, match="configuration"):
+        transport.get_dynamic_reconfigure_state("/dyn")
+    assert FakeClient.closed is True

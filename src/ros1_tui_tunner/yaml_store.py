@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 import json
+import math
 import os
 import re
 import tempfile
@@ -31,7 +32,7 @@ def default_bounds_for_entry(entry: ParamEntry) -> Tuple[float, float]:
     if entry.min_val is not None and entry.max_val is not None:
         low = float(entry.min_val)
         high = float(entry.max_val)
-        if low < high:
+        if math.isfinite(low) and math.isfinite(high) and low < high:
             return low, high
 
     if entry.value_type == "int":

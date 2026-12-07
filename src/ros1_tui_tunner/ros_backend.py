@@ -1,6 +1,7 @@
 """Universal ROS1 discovery, parameter push, and ~reload_params / dynamic_reconfigure backend."""
 
 from dataclasses import dataclass
+import math
 from typing import Any, Dict, List, Optional, Tuple
 
 from ros1_tui_tunner.yaml_store import ParamEntry
@@ -87,8 +88,16 @@ class _Ros1Transport:
 
         client = Client(namespace, timeout=self._timeout_sec)
         try:
-            descriptions = client.get_parameter_descriptions(timeout=self._timeout_sec) or []
-            config = client.get_configuration(timeout=self._timeout_sec) or {}
+            descriptions = client.get_parameter_descriptions(timeout=self._timeout_sec)
+            if descriptions is None:
+                raise RuntimeError(
+                    "Timed out waiting for dynamic_reconfigure descriptions on {}".format(namespace)
+                )
+            config = client.get_configuration(timeout=self._timeout_sec)
+            if config is None:
+                raise RuntimeError(
+                    "Timed out waiting for dynamic_reconfigure configuration on {}".format(namespace)
+                )
         finally:
             client.close()
         return list(descriptions), dict(config)
@@ -222,9 +231,13 @@ class RospyBackend(ParamBackend):
                 raw_min = desc.get("min")
                 raw_max = desc.get("max")
                 if raw_min is not None:
-                    min_val = float(raw_min)
+                    parsed_min = float(raw_min)
+                    if math.isfinite(parsed_min):
+                        min_val = parsed_min
                 if raw_max is not None:
-                    max_val = float(raw_max)
+                    parsed_max = float(raw_max)
+                    if math.isfinite(parsed_max):
+                        max_val = parsed_max
 
             entries.append(
                 ParamEntry(
